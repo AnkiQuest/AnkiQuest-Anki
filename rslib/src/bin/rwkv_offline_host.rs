@@ -218,6 +218,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     if args.get(4).map(String::as_str) == Some("curve-reschedule") {
         return curve_reschedule_check(col, args[5].parse()?);
     }
+    if args.get(4).map(String::as_str) == Some("approx") {
+        let deck: i64 = args[5].parse()?;
+        let on = args.get(6).map(String::as_str) != Some("off");
+        let answers = args.get(7).map_or(Ok(40), |n| n.parse())?;
+        return approx_check(col, deck, now, on, answers);
+    }
     if args.get(4).map(String::as_str) == Some("answer") {
         answer_check(col, &args[1], &args[2], now)?;
     }
@@ -910,4 +916,88 @@ fn curve_reschedule_check(mut col: Col, deck: i64) -> Result<(), Box<dyn std::er
 /// KUMA3_RWKV_PRECISION (f32, int8, int4); unset: the app's default (int8).
 fn state_precision() -> String {
     std::env::var("KUMA3_RWKV_PRECISION").unwrap_or_default()
+}
+
+/// "Use faster, approximate queue updates" (Pasha, 2026-11-28: with it on,
+/// Good/Again seemed not to reschedule cards). Turns RWKV-Instant and the
+/// option on (or off) for `deck`'s preset in this copy, answers `answers`
+/// cards Again/Good in turn as the app does, and checks that each answer
+/// changed the card and that no card answered Good comes back.
+fn approx_check(
+    mut col: Col,
+    deck: i64,
+    now: i64,
+    on: bool,
+    answers: i64,
+) -> Result<(), Box<dyn std::error::Error>> {
+    use anki::services::CardsService;
+    use anki::services::DeckConfigService;
+    let dcid = col
+        .get_deck(anki::decks::DeckId(deck))?
+        .unwrap()
+        .config_id()
+        .unwrap()
+        .0;
+    let json = DeckConfigService::get_deck_config_legacy(
+        &mut col,
+        anki_proto::deck_config::DeckConfigId { dcid },
+    )?;
+    let mut config: serde_json::Value = serde_json::from_slice(&json.json)?;
+    config["rwkvReviewEnabled"] = true.into();
+    config["rwkvReviewInstantOrderEnabled"] = true.into();
+    config["rwkvReviewCandidateRefreshEnabled"] = on.into();
+    DeckConfigService::add_or_update_deck_config_legacy(
+        &mut col,
+        anki_proto::generic::Json {
+            json: serde_json::to_vec(&config)?,
+        },
+    )?;
+    col.set_current_deck(anki::decks::DeckId(deck))?;
+    println!(
+        "APPROX candidate_refresh {on} refresh_interval {} batch {}",
+        config["rwkvReviewRefreshInterval"], config["rwkvReviewBatchSize"]
+    );
+    let request = anki_proto::scheduler::GetQueuedCardsRequest {
+        fetch_limit: 1,
+        ..Default::default()
+    };
+    let show = |col: &mut Col, cid: i64| -> Result<(i32, u32, u32), Box<dyn std::error::Error>> {
+        let card = CardsService::get_card(col, anki_proto::cards::CardId { cid })?;
+        Ok((card.due, card.interval, card.queue as u32))
+    };
+    let mut passed = std::collections::HashSet::new();
+    let (mut unchanged, mut repeats) = (0, 0);
+    for index in 0..answers {
+        let queued = SchedulerService::get_queued_cards(&mut col, request.clone())?;
+        let Some(card) = queued.cards.first() else {
+            println!("APPROX {index}: queue empty");
+            break;
+        };
+        let cid = card.card.as_ref().unwrap().id;
+        if passed.contains(&cid) {
+            repeats += 1;
+            println!("APPROX {index}: REPEAT {cid} (answered Good before)");
+        }
+        let states = card.states.clone().unwrap();
+        let good = index % 2 == 1;
+        let before = show(&mut col, cid)?;
+        if good {
+            answer(&mut col, cid, &states, states.good.clone(), 2, (now + index) * 1000)?;
+            passed.insert(cid);
+        } else {
+            answer(&mut col, cid, &states, states.again.clone(), 0, (now + index) * 1000)?;
+        }
+        let after = show(&mut col, cid)?;
+        if before == after {
+            unchanged += 1;
+        }
+        println!(
+            "APPROX {index}: {cid} queue {} {} due/ivl/queue {before:?} -> {after:?}{}",
+            card.queue,
+            if good { "Good " } else { "Again" },
+            if before == after { " UNCHANGED" } else { "" }
+        );
+    }
+    println!("APPROX done: {unchanged} unchanged, {repeats} repeats");
+    Ok(())
 }
