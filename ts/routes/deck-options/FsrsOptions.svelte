@@ -29,6 +29,55 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
     import ParamsSearchRow from "./ParamsSearchRow.svelte";
     import SimulatorModal from "./SimulatorModal.svelte";
     import {
+<<<<<<< HEAD
+=======
+        deltaClass,
+        formatDelta,
+        formatMetric,
+        formatPercentDelta,
+        metricDelta,
+        metricDeltaPercent,
+    } from "./optimize-comparison";
+    import {
+        customDecayCandidates,
+        formatDecay,
+        supportsCustomDecayTable,
+        withLastParam,
+    } from "./custom-decay-table";
+    import {
+        readFsrs7SameDaySettings,
+        withFsrs7SameDaySettings,
+    } from "./fsrs-same-day-settings";
+    import {
+        DEFAULT_FSRS7_SCHEDULING_PENALTIES,
+        readFsrs7SchedulingPenaltySettings,
+        withFsrs7SchedulingPenaltySettings,
+    } from "./fsrs-scheduling-penalty-settings";
+    import {
+        readFsrsSearchSettings,
+        withFsrsSearchSettings,
+    } from "./fsrs-search-settings";
+    import {
+        fsrsParamDiagnostics,
+        fsrsParamsSupportSameDayEvaluation,
+        fsrsSameDayEvaluationOverrideForComparison,
+        OUTDATED_FSRS7_PREVIEW_PARAMS_WARNING,
+        type FsrsParamDiagnostics,
+    } from "./fsrs-param-diagnostics";
+    import {
+        costWeightForAverageDr,
+        dynamicDesiredRetentionEnabled,
+        schedulingTargetDr,
+        targetDrCalibration,
+        validCalibration,
+        validOptionalFixedTargetCalibration,
+        validPolicyParams,
+        validRetentionBounds,
+    } from "./dynamic-desired-retention";
+    import {
+        DeckConfig_Config,
+        DeckConfig_Config_FsrsVersion,
+>>>>>>> f94663f3fac7e22e553a56fd778d6812770ce917
         GetRetentionWorkloadRequest,
         type GetRetentionWorkloadResponse,
         UpdateDeckConfigsMode,
@@ -82,6 +131,278 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
     let computeParamsProgress: ComputeParamsProgress | undefined;
     let computingParams = false;
     let checkingParams = false;
+<<<<<<< HEAD
+=======
+    let checkingHealth = false;
+    type OptimizationMetrics = {
+        logLoss: number;
+        rmseBins: number;
+    };
+    type OptimizationComparison = {
+        optimizedParams: number[];
+        dynamicDesiredRetentionParams: number[];
+        dynamicDesiredRetentionWeights: number[];
+        dynamicDesiredRetentionAvgDrs: number[];
+        dynamicDesiredRetentionFsrsEqWeights: number[];
+        dynamicDesiredRetentionFsrsEqDrs: number[];
+        dynamicDesiredRetentionFixedTargetWeights: number[];
+        dynamicDesiredRetentionFixedTargetDrs: number[];
+        dynamicDesiredRetentionMin: number;
+        dynamicDesiredRetentionMax: number;
+        search: string;
+        ignoreRevlogsBeforeMs: bigint;
+        includeSameDayReviews: boolean | undefined;
+        current: OptimizationMetrics;
+        optimized: OptimizationMetrics;
+    };
+    type DecayRow = {
+        decay: number;
+        isBaseline: boolean;
+        logLoss: number;
+        rmseBins: number;
+        logLossDelta: number;
+        logLossDeltaPercent: number | undefined;
+        rmseDelta: number;
+        rmseDeltaPercent: number | undefined;
+    };
+    type SameDayDecisionRow = {
+        label: string;
+        fsrsItems: number;
+        allTargets: OptimizationMetrics;
+        longTermTargets: OptimizationMetrics;
+    };
+    type SameDayParamsCandidate = {
+        label: string;
+        fsrsItems: number;
+        params: number[];
+    };
+    type FsrsParamRole = "current" | "optimized";
+
+    class FsrsOptimizationFeedbackError extends Error {}
+    type SameDayDecisionComparison = {
+        withSameDay: SameDayDecisionRow;
+        withoutSameDay: SameDayDecisionRow;
+    };
+    type SameDayRecommendation = {
+        tone: "better" | "worse" | "equal";
+        text: string;
+    };
+    let optimizationComparison: OptimizationComparison | undefined;
+    let sameDayDecisionComparison: SameDayDecisionComparison | undefined;
+    let customDecayRows: DecayRow[] = [];
+    let loadingCustomDecayTable = false;
+    let evaluationSearchFilter = "";
+    let includeSameDayReviewsInFsrs7 = true;
+    let enableSchedulingPenaltiesInFsrs7 = DEFAULT_FSRS7_SCHEDULING_PENALTIES;
+    let checkingSameDayDecision = false;
+    $: evaluationSearchFilter = readFsrsSearchSettings($auxData).evaluationSearch;
+    $: {
+        const updated = withFsrsSearchSettings($auxData, {
+            evaluationSearch: evaluationSearchFilter,
+        });
+        if (updated) {
+            auxData.set(updated);
+        }
+    }
+    $: {
+        const settings = readFsrs7SameDaySettings($auxData);
+        includeSameDayReviewsInFsrs7 = settings.includeSameDayReviews;
+    }
+    $: {
+        const updated = withFsrs7SameDaySettings($auxData, {
+            includeSameDayReviews: includeSameDayReviewsInFsrs7,
+        });
+        if (updated) {
+            auxData.set(updated);
+        }
+    }
+    $: {
+        const settings = readFsrs7SchedulingPenaltySettings($auxData);
+        enableSchedulingPenaltiesInFsrs7 = settings.enableSchedulingPenalties;
+    }
+    $: {
+        const updated = withFsrs7SchedulingPenaltySettings($auxData, {
+            enableSchedulingPenalties: enableSchedulingPenaltiesInFsrs7,
+        });
+        if (updated) {
+            auxData.set(updated);
+        }
+    }
+    function selectedFsrsParams(config: DeckConfig_Config): number[] {
+        switch (config.fsrsVersion) {
+            case DeckConfig_Config_FsrsVersion.SIX:
+                return config.fsrsParams6;
+            case DeckConfig_Config_FsrsVersion.FIVE:
+                return config.fsrsParams5;
+            case DeckConfig_Config_FsrsVersion.FOUR:
+                return config.fsrsParams4;
+            default:
+                return config.fsrsParams7;
+        }
+    }
+
+    function setSelectedFsrsParams(params: number[]): void {
+        config.update((current) => withSelectedFsrsParams(current, params));
+    }
+
+    function errorMessage(err: unknown): string {
+        return err instanceof Error ? err.message : String(err);
+    }
+
+    function isInterrupted(err: unknown): boolean {
+        return errorMessage(err) === "500: Interrupted";
+    }
+
+    function isInvalidFsrsParametersError(err: unknown): boolean {
+        return errorMessage(err).includes(tr.deckConfigInvalidParameters());
+    }
+
+    function fsrsParamDiagnosticDetails(diagnostics: FsrsParamDiagnostics): string {
+        if (diagnostics.outdatedFsrs7PreviewParams) {
+            return OUTDATED_FSRS7_PREVIEW_PARAMS_WARNING;
+        }
+        if (!diagnostics.validCount) {
+            return `Expected 0, 17, 19, 21, or 34 values, but found ${diagnostics.count}.`;
+        }
+        if (diagnostics.nonFiniteIndexes.length) {
+            const positions = diagnostics.nonFiniteIndexes
+                .slice(0, 5)
+                .map((index) => index + 1)
+                .join(", ");
+            return `Non-finite value at position ${positions}.`;
+        }
+        return "";
+    }
+
+    function invalidFsrsParamsFeedback(
+        role: FsrsParamRole,
+        diagnostics: FsrsParamDiagnostics,
+        rejectedByBackend = false,
+    ): string {
+        const details = fsrsParamDiagnosticDetails(diagnostics);
+        const backendDetail = rejectedByBackend
+            ? "FSRS rejected these parameters during evaluation."
+            : "";
+        const reason = [details, backendDetail].filter((text) => text).join("\n");
+        const roleMessage =
+            role === "current"
+                ? "Anki cannot evaluate the current FSRS parameters, so it cannot compare them with the optimized parameters."
+                : "Anki cannot evaluate the optimized FSRS parameters, so it cannot show the optimization comparison.";
+        let nextStep = "Please report this with the console details.";
+        if (role === "current") {
+            nextStep = diagnostics.outdatedFsrs7PreviewParams
+                ? ""
+                : "Leave the FSRS parameters field blank to use the default values, then optimize again.";
+        }
+
+        return [
+            roleMessage,
+            reason,
+            nextStep,
+            "Details have been logged to the console.",
+        ]
+            .filter((text) => text)
+            .join("\n\n");
+    }
+
+    function logFsrsParamProblem(
+        reason: string,
+        role: FsrsParamRole,
+        params: number[],
+        err?: unknown,
+    ): void {
+        const details = {
+            params,
+            diagnostics: fsrsParamDiagnostics(params),
+            fsrsVersion: $config.fsrsVersion,
+            includeSameDayReviews: includeSameDayOverride(),
+            enableSchedulingPenalties: enableSchedulingPenaltiesOverride(),
+            dynamicDesiredRetentionEnabled: $config.fsrsDynamicDesiredRetentionEnabled,
+            search: optimizeSearchFilter(),
+            evaluationSearch: evaluateSearchFilter(),
+            ignoreRevlogsBeforeMs: getIgnoreRevlogsBeforeMs().toString(),
+            error: err ? errorMessage(err) : undefined,
+        };
+        console.warn(
+            `FSRS ${role} parameter ${reason}: ${JSON.stringify(details)}`,
+            err,
+        );
+    }
+
+    function requireValidFsrsParams(role: FsrsParamRole, params: number[]): void {
+        const diagnostics = fsrsParamDiagnostics(params);
+        if (diagnostics.valid) {
+            return;
+        }
+        logFsrsParamProblem("validation failed before backend call", role, params);
+        throw new FsrsOptimizationFeedbackError(
+            invalidFsrsParamsFeedback(role, diagnostics),
+        );
+    }
+
+    async function evaluateParamsLegacyForOptimization(
+        role: FsrsParamRole,
+        input: Parameters<typeof evaluateParamsLegacy>[0],
+    ): ReturnType<typeof evaluateParamsLegacy> {
+        requireValidFsrsParams(role, input.params);
+        try {
+            return await evaluateParamsLegacy(input, { alertOnError: false });
+        } catch (err) {
+            logFsrsParamProblem("backend evaluation failed", role, input.params, err);
+            if (isInvalidFsrsParametersError(err)) {
+                throw new FsrsOptimizationFeedbackError(
+                    invalidFsrsParamsFeedback(
+                        role,
+                        fsrsParamDiagnostics(input.params),
+                        true,
+                    ),
+                );
+            }
+            throw err;
+        }
+    }
+
+    function optimizationFailureFeedback(err: unknown, params: number[]): string {
+        if (err instanceof FsrsOptimizationFeedbackError) {
+            return err.message;
+        }
+
+        const diagnostics = fsrsParamDiagnostics(params);
+        if (isInvalidFsrsParametersError(err) && !diagnostics.valid) {
+            logFsrsParamProblem(
+                "backend rejected current parameters",
+                "current",
+                params,
+                err,
+            );
+            return invalidFsrsParamsFeedback("current", diagnostics, true);
+        }
+
+        console.warn(
+            "FSRS optimization failed",
+            {
+                params,
+                diagnostics,
+                fsrsVersion: $config.fsrsVersion,
+                includeSameDayReviews: includeSameDayOverride(),
+                dynamicDesiredRetentionEnabled:
+                    $config.fsrsDynamicDesiredRetentionEnabled,
+                search: optimizeSearchFilter(),
+                evaluationSearch: evaluateSearchFilter(),
+                ignoreRevlogsBeforeMs: getIgnoreRevlogsBeforeMs().toString(),
+                error: errorMessage(err),
+            },
+            err,
+        );
+
+        const dynamicDesiredRetentionHint =
+            $config.fsrsVersion === DeckConfig_Config_FsrsVersion.SEVEN &&
+            $config.fsrsDynamicDesiredRetentionEnabled
+                ? "\n\nDynamic DR (ADR) is enabled. Try disabling it and optimizing again to check whether it is involved."
+                : "";
+        return `FSRS optimization failed. Details have been logged to the console.${dynamicDesiredRetentionHint}\n\n${errorMessage(err)}`;
+    }
+>>>>>>> f94663f3fac7e22e553a56fd778d6812770ce917
 
     const healthCheck = state.fsrsHealthCheck;
 
@@ -511,11 +832,227 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
 
 <hr />
 
+<<<<<<< HEAD
 <div class="m-1">
     <button class="btn btn-primary" on:click={() => showSimulatorModal(simulatorModal)}>
         {tr.deckConfigFsrsSimulatorExperimental()}
     </button>
 </div>
+=======
+                <div>
+                    <button
+                        class="btn btn-outline-primary"
+                        on:click={() => {
+                            simulateFsrsRequest.reviewLimit = 9999;
+                            showSimulatorModal(workloadModal);
+                        }}
+                    >
+                        {tr.deckConfigFsrsDesiredRetentionHelpMeDecideExperimental()}
+                    </button>
+                </div>
+
+                <Warning warning={lastOptimizationWarning} className="alert-warning" />
+
+                {#if $config.fsrsVersion === DeckConfig_Config_FsrsVersion.SEVEN}
+                    <SwitchRow
+                        bind:value={includeSameDayReviewsInFsrs7}
+                        defaultValue={true}
+                    >
+                        <SettingTitle>Include same-day reviews in FSRS-7</SettingTitle>
+                    </SwitchRow>
+                    <SwitchRow
+                        bind:value={enableSchedulingPenaltiesInFsrs7}
+                        defaultValue={DEFAULT_FSRS7_SCHEDULING_PENALTIES}
+                    >
+                        <SettingTitle>
+                            Use scheduling penalties in FSRS-7 optimization
+                        </SettingTitle>
+                    </SwitchRow>
+                    <button
+                        class="btn {checkingSameDayDecision
+                            ? 'btn-warning'
+                            : 'btn-outline-primary'}"
+                        disabled={!checkingSameDayDecision && computing}
+                        on:click={() => checkSameDayDecision()}
+                    >
+                        {#if checkingSameDayDecision}
+                            {tr.actionsCancel()}
+                        {:else}
+                            Same-day reviews: Help Me Decide
+                        {/if}
+                    </button>
+                {/if}
+
+                {#if $config.fsrsVersion === DeckConfig_Config_FsrsVersion.SIX}
+                    <ParamsInputRow bind:value={$config.fsrsParams6} defaultValue={[]}>
+                        <SettingTitle on:click={() => openHelpModal("modelParams")}>
+                            {tr.deckConfigWeights()}
+                        </SettingTitle>
+                    </ParamsInputRow>
+                {:else if $config.fsrsVersion === DeckConfig_Config_FsrsVersion.FIVE}
+                    <ParamsInputRow bind:value={$config.fsrsParams5} defaultValue={[]}>
+                        <SettingTitle on:click={() => openHelpModal("modelParams")}>
+                            {tr.deckConfigWeights()}
+                        </SettingTitle>
+                    </ParamsInputRow>
+                {:else if $config.fsrsVersion === DeckConfig_Config_FsrsVersion.FOUR}
+                    <ParamsInputRow bind:value={$config.fsrsParams4} defaultValue={[]}>
+                        <SettingTitle on:click={() => openHelpModal("modelParams")}>
+                            {tr.deckConfigWeights()}
+                        </SettingTitle>
+                    </ParamsInputRow>
+                {:else}
+                    <ParamsInputRow bind:value={$config.fsrsParams7} defaultValue={[]}>
+                        <SettingTitle on:click={() => openHelpModal("modelParams")}>
+                            {tr.deckConfigWeights()}
+                        </SettingTitle>
+                    </ParamsInputRow>
+                {/if}
+
+                {#if $config.fsrsVersion === DeckConfig_Config_FsrsVersion.SEVEN}
+                    <SwitchRow
+                        bind:value={$config.fsrsDynamicDesiredRetentionEnabled}
+                        defaultValue={false}
+                    >
+                        <SettingTitle>Dynamic DR (ADR)</SettingTitle>
+                    </SwitchRow>
+
+                    {#if $config.fsrsDynamicDesiredRetentionEnabled}
+                        <SwitchRow
+                            bind:value={$config.fsrsDynamicDesiredRetentionClamp}
+                            defaultValue={false}
+                        >
+                            <SettingTitle>
+                                Clamp Unsupported Dynamic DR Targets
+                            </SettingTitle>
+                        </SwitchRow>
+                        <ParamsInputRow
+                            bind:value={$config.fsrsDynamicDesiredRetentionParams}
+                            defaultValue={[]}
+                            validParamCounts={[0, 15]}
+                            ariaLabel="Dynamic DR ADR policy parameters"
+                        >
+                            <SettingTitle>ADR Policy Parameters</SettingTitle>
+                        </ParamsInputRow>
+                        <ParamsInputRow
+                            bind:value={$config.fsrsDynamicDesiredRetentionWeights}
+                            defaultValue={[]}
+                            validParamCounts={dynamicDesiredRetentionCalibrationCounts}
+                            ariaLabel="Dynamic DR calibration weights"
+                        >
+                            <SettingTitle>Calibration Weights</SettingTitle>
+                        </ParamsInputRow>
+                        <ParamsInputRow
+                            bind:value={$config.fsrsDynamicDesiredRetentionAvgDrs}
+                            defaultValue={[]}
+                            validParamCounts={dynamicDesiredRetentionCalibrationCounts}
+                            ariaLabel="Dynamic DR calibration average desired retentions"
+                        >
+                            <SettingTitle>Calibration Avg ADR DRs</SettingTitle>
+                        </ParamsInputRow>
+                        <div class="dynamic-dr-actions">
+                            <span>
+                                Weight:
+                                {dynamicDesiredRetentionWeight === null
+                                    ? "n/a"
+                                    : dynamicDesiredRetentionWeight.toFixed(2)}
+                            </span>
+                            <span>
+                                Bounds:
+                                {formatDynamicDrBound(
+                                    $config.fsrsDynamicDesiredRetentionMin,
+                                )}
+                                -
+                                {formatDynamicDrBound(
+                                    $config.fsrsDynamicDesiredRetentionMax,
+                                )}
+                            </span>
+                            <button
+                                class="btn btn-outline-primary"
+                                disabled={!dynamicDesiredRetentionReady}
+                                on:click={() =>
+                                    dynamicDesiredRetentionPlotModal?.show()}
+                            >
+                                Visualize DR plot
+                            </button>
+                        </div>
+                        <Warning
+                            warning={dynamicDesiredRetentionWarning}
+                            className="alert-warning"
+                        />
+                    {/if}
+                {/if}
+
+                <ParamsSearchRow
+                    bind:value={$config.paramSearch}
+                    placeholder={defaultparamSearch}
+                >
+                    <SettingTitle>Optimize Search Filter</SettingTitle>
+                </ParamsSearchRow>
+                <ParamsSearchRow
+                    bind:value={evaluationSearchFilter}
+                    placeholder={defaultparamSearch}
+                >
+                    <SettingTitle>Evaluation Search Filter</SettingTitle>
+                </ParamsSearchRow>
+
+                <SwitchRow bind:value={$fsrsReschedule} defaultValue={false}>
+                    <SettingTitle
+                        on:click={() => openHelpModal("rescheduleCardsOnChange")}
+                    >
+                        <GlobalLabel title={tr.deckConfigRescheduleCardsOnChange()} />
+                    </SettingTitle>
+                </SwitchRow>
+
+                {#if $fsrsReschedule}
+                    <Warning warning={tr.deckConfigRescheduleCardsWarning()} />
+                {/if}
+
+                <SwitchRow bind:value={$healthCheck} defaultValue={false}>
+                    <SettingTitle on:click={() => openHelpModal("healthCheck")}>
+                        <GlobalLabel
+                            title={tr.deckConfigSlowSuffix({
+                                text: tr.deckConfigHealthCheck(),
+                            })}
+                        />
+                    </SettingTitle>
+                </SwitchRow>
+
+                <button
+                    class="btn {checkingHealth ? 'btn-warning' : 'btn-primary'}"
+                    disabled={!checkingHealth && computing}
+                    on:click={() => checkHealth()}
+                >
+                    {#if checkingHealth}
+                        {tr.actionsCancel()}
+                    {:else}
+                        {tr.deckConfigHealthCheckButton()}
+                    {/if}
+                </button>
+                {#if state.legacyEvaluate}
+                    <button
+                        class="btn {checkingParams ? 'btn-warning' : 'btn-primary'}"
+                        disabled={!checkingParams && computing}
+                        on:click={() => checkParams()}
+                    >
+                        {#if checkingParams}
+                            {tr.actionsCancel()}
+                        {:else}
+                            {tr.deckConfigEvaluateButton()}
+                        {/if}
+                    </button>
+                {/if}
+                <button
+                    class="btn btn-primary"
+                    on:click={() => showSimulatorModal(simulatorModal)}
+                >
+                    {tr.deckConfigFsrsSimulatorExperimental()}
+                </button>
+            </details>
+        </TitledContainer>
+    </Row>
+{/if}
+>>>>>>> f94663f3fac7e22e553a56fd778d6812770ce917
 
 <SimulatorModal
     bind:modal={simulatorModal}
