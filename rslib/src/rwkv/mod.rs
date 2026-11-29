@@ -29,13 +29,13 @@ pub use answer_time::ANSWER_TIME_FEATURES;
 pub use answer_time_recal::AnswerTimeRecalibration;
 pub use answer_time_recal::TimedEvents;
 pub use answer_time_recal::ANSWER_TIME_RECAL_SECONDS;
-pub use runtime::AnswerTimeRecalibrator;
 // kuma3's own pair (scheduler/rwkv/offline_engine.rs) blends as the fork's
 pub(crate) use runtime::ensemble_instant;
-pub(crate) use runtime::TINY_INSTANT_ENSEMBLE_WEIGHT;
+pub use runtime::AnswerTimeRecalibrator;
 pub use runtime::ModelKind;
 pub use runtime::RwkvRuntime;
 pub use runtime::RwkvRuntimeState;
+pub(crate) use runtime::TINY_INSTANT_ENSEMBLE_WEIGHT;
 include!("engine.rs");
 #[cfg(test)]
 mod app_speed_bench;
