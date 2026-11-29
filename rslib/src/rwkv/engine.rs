@@ -7383,6 +7383,10 @@ impl SharedStateMap {
         self.0.get(id).map(|state| &**state)
     }
     #[cfg(test)]
+    fn get_mut(&mut self, id: &i64) -> Option<&mut ModuleState> {
+        self.0.get_mut(id).map(Arc::make_mut)
+    }
+    #[cfg(test)]
     fn is_empty(&self) -> bool {
         self.0.is_empty()
     }

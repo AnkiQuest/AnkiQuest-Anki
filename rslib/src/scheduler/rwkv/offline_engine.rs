@@ -519,6 +519,9 @@ mod tests {
         for (two_head, instant_model) in [
             ("sm92/weights.f32.bin", "sm98/weights.f32.bin"),
             ("sm106/weights.f32.bin", "sm101/weights.f32.bin"),
+            // the fork's build 118 Small and six-layer Tiny
+            ("sm118/weights.f32.bin", "sm113/weights.f32.bin"),
+            ("sm130th/weights.f32.bin", "sm130io/weights.f32.bin"),
             ("RWKV_trained_on_5000_10000.bin", "sm99/weights.f32.bin"),
         ] {
             let (reviews, query) = history();
