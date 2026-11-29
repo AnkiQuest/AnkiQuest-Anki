@@ -982,10 +982,24 @@ fn approx_check(
         let good = index % 2 == 1;
         let before = show(&mut col, cid)?;
         if good {
-            answer(&mut col, cid, &states, states.good.clone(), 2, (now + index) * 1000)?;
+            answer(
+                &mut col,
+                cid,
+                &states,
+                states.good.clone(),
+                2,
+                (now + index) * 1000,
+            )?;
             passed.insert(cid);
         } else {
-            answer(&mut col, cid, &states, states.again.clone(), 0, (now + index) * 1000)?;
+            answer(
+                &mut col,
+                cid,
+                &states,
+                states.again.clone(),
+                0,
+                (now + index) * 1000,
+            )?;
         }
         let after = show(&mut col, cid)?;
         if before == after {
