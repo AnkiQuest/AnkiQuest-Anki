@@ -80,6 +80,13 @@ fn model_version_for_params(params: &[f32]) -> ComputeParametersVersion {
     }
 }
 
+fn scheduling_penalties_enabled(
+    model_version: ComputeParametersVersion,
+    setting: Option<bool>,
+) -> bool {
+    setting.unwrap_or(model_version == ComputeParametersVersion::Fsrs7)
+}
+
 fn include_same_day_training_entries(
     model_version: ComputeParametersVersion,
     include_same_day_override: Option<bool>,
@@ -121,7 +128,7 @@ pub struct ComputeParamsRequest<'t> {
     pub num_of_relearning_steps: usize,
     pub health_check: bool,
     pub include_same_day_reviews: Option<bool>,
-    pub enable_scheduling_penalties: bool,
+    pub enable_scheduling_penalties: Option<bool>,
     pub model_version_override: Option<ComputeParametersVersion>,
     pub dynamic_desired_retention_enabled: bool,
     pub dynamic_desired_retention_review_limit: Option<u32>,
@@ -157,7 +164,7 @@ pub(crate) struct PrepareComputeParamsInput<'a> {
     pub current_params: &'a [f32],
     pub num_of_relearning_steps: usize,
     pub include_same_day_reviews: Option<bool>,
-    pub enable_scheduling_penalties: bool,
+    pub enable_scheduling_penalties: Option<bool>,
     pub model_version_override: Option<ComputeParametersVersion>,
     pub dynamic_desired_retention_enabled: bool,
     pub historical_retention: f32,
@@ -342,7 +349,10 @@ impl FsrsReviewPredictionContext {
             training,
             model_version,
             num_relearning_steps: input.num_of_relearning_steps,
-            enable_scheduling_penalties: input.enable_scheduling_penalties,
+            enable_scheduling_penalties: scheduling_penalties_enabled(
+                model_version,
+                input.enable_scheduling_penalties,
+            ),
         })
     }
 
@@ -848,12 +858,21 @@ fn existing_cards_for_dynamic_desired_retention(
                 return Ok(None);
             };
             card.desired_retention = Some(input.desired_retention);
+<<<<<<< HEAD
             Ok(Card::convert_with_options(
+=======
+            Ok(Card::convert(
+>>>>>>> 36c4f39d7a9880063656981b7d1f35dd23a38007
                 card,
                 input.days_elapsed,
                 memory_state,
                 input.desired_retention,
+<<<<<<< HEAD
                 &shared_params,
+=======
+                shared_params.clone(),
+                &fsrs,
+>>>>>>> 36c4f39d7a9880063656981b7d1f35dd23a38007
             ))
         })
         .collect::<Result<Vec<_>>>()?
@@ -1234,7 +1253,10 @@ impl Collection {
             num_of_relearning_steps,
             model_version,
             include_same_day_reviews,
-            enable_scheduling_penalties,
+            enable_scheduling_penalties: scheduling_penalties_enabled(
+                model_version,
+                enable_scheduling_penalties,
+            ),
             dynamic_desired_retention_enabled,
             simulator_config,
             existing_card_input,
@@ -1320,8 +1342,10 @@ impl Collection {
         model_version: ComputeParametersVersion,
         include_same_day_reviews: Option<bool>,
         include_same_day_reviews_for_training: Option<bool>,
-        enable_scheduling_penalties: bool,
+        enable_scheduling_penalties: Option<bool>,
     ) -> Result<ModelEvaluation> {
+        let enable_scheduling_penalties =
+            scheduling_penalties_enabled(model_version, enable_scheduling_penalties);
         let timing = self.timing_today()?;
         let training_search = training_search(search, search_for_training);
         let training_revlogs = self.revlog_for_srs(training_search)?;
@@ -2663,7 +2687,7 @@ pub(crate) mod tests {
                 current_params: &fsrs::FSRS6_DEFAULT_PARAMETERS,
                 num_of_relearning_steps: 1,
                 include_same_day_reviews: None,
-                enable_scheduling_penalties: false,
+                enable_scheduling_penalties: Some(false),
                 model_version_override: Some(ComputeParametersVersion::Fsrs6),
                 dynamic_desired_retention_enabled: false,
                 historical_retention: 0.9,
@@ -2703,10 +2727,21 @@ pub(crate) mod tests {
                 .map(|row| (row.revlog_id.0, row.prediction))
                 .collect_vec();
             expected.sort_by_key(|row| row.0);
+<<<<<<< HEAD
             let actual = bytes
+<<<<<<< HEAD
                 .as_chunks::<12>()
                 .0
                 .iter()
+=======
+                .chunks_exact(12)
+>>>>>>> 36c4f39d7a9880063656981b7d1f35dd23a38007
+=======
+            let (chunks, remainder) = bytes.as_chunks::<12>();
+            assert!(remainder.is_empty());
+            let actual = chunks
+                .iter()
+>>>>>>> 9fe094a700d1815eb4cd7070637b5cb84399a345
                 .map(|chunk| {
                     (
                         i64::from_le_bytes(chunk[..8].try_into().unwrap()),
@@ -2756,7 +2791,7 @@ pub(crate) mod tests {
                     current_params: &fsrs::DEFAULT_PARAMETERS,
                     num_of_relearning_steps: 1,
                     include_same_day_reviews: Some(true),
-                    enable_scheduling_penalties: false,
+                    enable_scheduling_penalties: Some(true),
                     model_version_override: Some(ComputeParametersVersion::Fsrs7),
                     dynamic_desired_retention_enabled: false,
                     historical_retention: 0.9,
@@ -2848,7 +2883,7 @@ pub(crate) mod tests {
             current_params: &fsrs::DEFAULT_PARAMETERS,
             num_of_relearning_steps: 1,
             include_same_day_reviews: Some(true),
-            enable_scheduling_penalties: false,
+            enable_scheduling_penalties: Some(false),
             model_version_override: Some(ComputeParametersVersion::Fsrs7),
             dynamic_desired_retention_enabled: false,
             historical_retention: 0.9,
@@ -2992,7 +3027,7 @@ pub(crate) mod tests {
             current_params: &fsrs::DEFAULT_PARAMETERS,
             num_of_relearning_steps: 1,
             include_same_day_reviews: Some(true),
-            enable_scheduling_penalties: false,
+            enable_scheduling_penalties: Some(false),
             model_version_override: Some(ComputeParametersVersion::Fsrs7),
             dynamic_desired_retention_enabled: true,
             historical_retention: 0.9,
@@ -3635,6 +3670,16 @@ pub(crate) mod tests {
             convert_with_model(&revlogs, true, ComputeParametersVersion::Fsrs7).unwrap();
         assert_eq!(converted6[0].reviews[1].delta_t, 3.0);
         assert!((converted7[0].reviews[1].delta_t - 2.5).abs() < 1e-6);
+    }
+
+    #[test]
+    fn scheduling_penalties_default_to_enabled_only_for_fsrs7() {
+        use ComputeParametersVersion::Fsrs6;
+        use ComputeParametersVersion::Fsrs7;
+
+        assert!(super::scheduling_penalties_enabled(Fsrs7, None));
+        assert!(!super::scheduling_penalties_enabled(Fsrs6, None));
+        assert!(!super::scheduling_penalties_enabled(Fsrs7, Some(false)));
     }
 
     #[test]
