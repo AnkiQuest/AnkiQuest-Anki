@@ -1,4 +1,4 @@
-// Copyright: Ankitects Pty Ltd and contributors
+// Copyright: Anki Software, LLC and contributors
 // License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
 
 use std::collections::HashMap;
@@ -31,6 +31,7 @@ pub(super) struct ExchangeData {
     pub(super) creation_utc_offset: Option<i32>,
     /// Card ids in the source package whose FSRS state lacks internal fields.
     pub(super) foreign_fsrs_card_ids: HashSet<CardId>,
+    pub(super) fsrs_params_by_deck: std::collections::HashMap<DeckId, Vec<f32>>,
 }
 
 impl ExchangeData {
@@ -263,7 +264,11 @@ impl Collection {
     /// decks, so they don't have to be converted to regular decks on import.
     /// If skip_default, skip exporting the default deck to avoid
     /// changing the importing client's defaults.
-    fn gather_decks(&mut self, with_original: bool, skip_default: bool) -> Result<Vec<Deck>> {
+    pub(super) fn gather_decks(
+        &self,
+        with_original: bool,
+        skip_default: bool,
+    ) -> Result<Vec<Deck>> {
         let decks = if with_original {
             self.storage.get_decks_and_original_for_search_cards()
         } else {
@@ -277,7 +282,7 @@ impl Collection {
             .collect())
     }
 
-    fn get_parent_decks(&mut self, decks: &[Deck]) -> Result<Vec<Deck>> {
+    fn get_parent_decks(&self, decks: &[Deck]) -> Result<Vec<Deck>> {
         let mut parent_names: HashSet<String> = decks
             .iter()
             .map(|deck| deck.name.as_native_str().to_owned())
@@ -290,7 +295,7 @@ impl Collection {
     }
 
     fn add_parent_decks(
-        &mut self,
+        &self,
         name: &str,
         parent_names: &mut HashSet<String>,
         parents: &mut Vec<Deck>,
@@ -314,8 +319,8 @@ impl Collection {
         self.storage.get_revlog_entries_for_searched_cards()
     }
 
-    fn gather_deck_configs(
-        &mut self,
+    pub(super) fn gather_deck_configs(
+        &self,
         decks: &[Deck],
         with_scheduling: bool,
     ) -> Result<Vec<DeckConfig>> {

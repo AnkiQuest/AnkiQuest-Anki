@@ -1,4 +1,4 @@
-# Copyright: Ankitects Pty Ltd and contributors
+# Copyright: Anki Software, LLC and contributors
 # License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
 
 """Tests for mediasrv security utilities."""
@@ -488,6 +488,20 @@ class TestEditorPageCSP:
         assert directives["form-action"] == "'none'"
         assert directives["frame-ancestors"] == "'none'"
 
+    @pytest.mark.parametrize(
+        "csp",
+        [
+            _legacy_editor_content_security_policy(port=12345),
+            _untrusted_sveltekit_content_security_policy(12345, "'sha256-abc='"),
+        ],
+    )
+    def test_editor_csp_keeps_base_url_on_local_server(self, csp: str) -> None:
+        """The page's API calls use root-relative URLs, so a <base> in field
+        content must not be able to point them at another origin. The legacy
+        editor injects its own same-origin <base>, so 'none' is not an option."""
+        directives = _csp_directives(csp)
+        assert directives["base-uri"] == "http://127.0.0.1:12345"
+
     def test_sveltekit_editor_csp_allows_render_script_hash(self) -> None:
         csp = _untrusted_sveltekit_content_security_policy(12345, "'sha256-abc='")
         directives = _csp_directives(csp)
@@ -798,6 +812,56 @@ class TestCardStats:
             *NEXT_S90_UNAVAILABLE_ROWS,
             *RWKV_AFTER_REVIEW_UNAVAILABLE_ROWS,
         ]
+
+    def test_card_info_includes_rwkv_answer_time_curve(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        import aqt
+        from anki.stats_pb2 import CardStatsResponse
+        from aqt.mediasrv import app, card_stats
+        from aqt.rwkv_scheduler import RwkvCardInfo
+
+        class RawBackend:
+            def card_stats_raw(self, data: bytes) -> bytes:
+                return CardStatsResponse(card_id=123).SerializeToString()
+
+        class Collection:
+            _backend = RawBackend()
+
+            def get_card(self, card_id: int) -> object:
+                assert card_id == 123
+                return object()
+
+        monkeypatch.setattr(aqt, "mw", SimpleNamespace(col=Collection()))
+        monkeypatch.setattr(
+            aqt.rwkv_scheduler, "has_reviewer_prediction", lambda _r: True
+        )
+        monkeypatch.setattr(
+            aqt.rwkv_scheduler,
+            "rwkv_card_info",
+            lambda **_kwargs: RwkvCardInfo(
+                [("RWKV : Time Under (if Good)", "2s:50%")],
+                [(0, 0, 0, 0), (2, 0.31, 0.2, 0.07), (4, 0.48, 0.3, 0.08)],
+            ),
+        )
+        with app.test_request_context(data=b""):
+            raw_output = card_stats()
+
+        output = CardStatsResponse()
+        output.ParseFromString(raw_output)
+        assert [(row.label, row.value) for row in output.extra_rows] == [
+            ("RWKV : Time Under (if Good)", "2s:50%")
+        ]
+        assert [point.seconds for point in output.rwkv_answer_time_recall] == [0, 2, 4]
+        assert [
+            point.recall for point in output.rwkv_answer_time_recall
+        ] == pytest.approx([0, 0.31, 0.48])
+        assert [
+            point.good for point in output.rwkv_answer_time_recall
+        ] == pytest.approx([0, 0.2, 0.3])
+        assert [
+            point.easy for point in output.rwkv_answer_time_recall
+        ] == pytest.approx([0, 0.07, 0.08])
 
     def test_card_info_hook_can_append_rows(
         self, monkeypatch: pytest.MonkeyPatch

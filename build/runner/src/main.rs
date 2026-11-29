@@ -1,4 +1,4 @@
-// Copyright: Ankitects Pty Ltd and contributors
+// Copyright: Anki Software, LLC and contributors
 // License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
 
 //! A helper for invoking one or more commands in a cross-platform way,
@@ -8,6 +8,7 @@
 mod archive;
 mod build;
 mod paths;
+mod prune;
 mod pyenv;
 mod rsync;
 mod run;

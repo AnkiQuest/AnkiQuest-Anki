@@ -1,4 +1,4 @@
-// Copyright: Ankitects Pty Ltd and contributors
+// Copyright: Anki Software, LLC and contributors
 // License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
 
 use crate::prelude::*;
@@ -50,6 +50,15 @@ impl RevlogEntryPartial {
             ease_factor: (self.ease_factor * 1000.0).round() as u32,
             taken_millis,
             review_kind: self.review_kind,
+        }
+    }
+
+    pub(super) fn set_review_steps(&mut self, current: Option<u32>, next: Option<u32>) {
+        if let Some(secs) = current {
+            self.last_interval = IntervalKind::InSecs(secs);
+        }
+        if let Some(secs) = next {
+            self.interval = IntervalKind::InSecs(secs);
         }
     }
 

@@ -1,4 +1,4 @@
-# Copyright: Ankitects Pty Ltd and contributors
+# Copyright: Anki Software, LLC and contributors
 # License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
 
 from __future__ import annotations
@@ -309,6 +309,9 @@ class Collection(DeprecatedNamesMixin):
         self._backend = backend or RustBackend(server=server)
         self.db: DBProxy | None = None
         self._last_sync_remote_collection_changed: bool | None = None
+        # Sticky: set when a sync brought remote changes, cleared only once the
+        # RWKV state has been reconciled with them.
+        self._rwkv_sync_changes_pending = False
         self.server = server
         self.path = os.path.abspath(path)
         self.reopen()
@@ -521,6 +524,24 @@ class Collection(DeprecatedNamesMixin):
         self.close_for_full_sync()
         self._backend.export_collection_package(
             out_path=out_path, include_media=include_media, legacy=legacy
+        )
+
+    def export_campaign_package(
+        self,
+        out_path: str,
+        selections: Sequence[import_export_pb2.CampaignNotetypeSelection],
+        collection_id: str,
+        home_deck_ids: Sequence[int] | None = None,
+    ) -> None:
+        if home_deck_ids is None:
+            home_deck_ids = [
+                d.id for d in self.decks.all_names_and_ids(include_filtered=False)
+            ]
+        self._backend.export_campaign_package(
+            out_path=out_path,
+            selections=selections,
+            collection_id=collection_id,
+            home_deck_ids=home_deck_ids,
         )
 
     def import_anki_package(
@@ -1387,6 +1408,8 @@ class Collection(DeprecatedNamesMixin):
         self._last_sync_remote_collection_changed = (
             output.remote_collection_changed or output.required != output.NO_CHANGES
         )
+        if self._last_sync_remote_collection_changed:
+            self._rwkv_sync_changes_pending = True
         return output
 
     def sync_media(self, auth: SyncAuth) -> None:
@@ -1416,10 +1439,17 @@ class Collection(DeprecatedNamesMixin):
         return self._backend.render_markdown(markdown=text, sanitize=sanitize)
 
     def compare_answer(
-        self, expected: str, provided: str, combining: bool = True
+        self,
+        expected: str,
+        provided: str,
+        combining: bool = True,
+        ignore_case: bool = False,
     ) -> str:
         return self._backend.compare_answer(
-            expected=expected, provided=provided, combining=combining
+            expected=expected,
+            provided=provided,
+            combining=combining,
+            ignore_case=ignore_case,
         )
 
     def extract_cloze_for_typing(self, text: str, ordinal: int) -> str:

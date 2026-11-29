@@ -1,4 +1,4 @@
-// Copyright: Ankitects Pty Ltd and contributors
+// Copyright: Anki Software, LLC and contributors
 // License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
 
 use reqwest::Client;
@@ -162,7 +162,7 @@ impl NormalSyncer<'_> {
         self.process_unchunked_changes(&state).await?;
         debug!("begin stream from server");
         self.process_chunks_from_server(&state).await?;
-        let foreign_cards = self.col.storage.card_ids_with_foreign_fsrs_state()?;
+        let foreign_cards = self.col.foreign_fsrs_repair_candidates()?;
         match self
             .col
             .repair_foreign_fsrs_memory_states_inner(foreign_cards)

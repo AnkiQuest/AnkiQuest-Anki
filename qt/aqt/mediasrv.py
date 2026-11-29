@@ -1,4 +1,4 @@
-# Copyright: Ankitects Pty Ltd and contributors
+# Copyright: Anki Software, LLC and contributors
 # License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
 
 from __future__ import annotations
@@ -124,11 +124,12 @@ UNTRUSTED_MEDIA_CSP = "; ".join(
 TRUSTED_PAGE_CSP = "frame-ancestors 'none'"
 
 
-def _untrusted_page_content_security_policy(script_src: str) -> str:
+def _untrusted_page_content_security_policy(port: int, script_src: str) -> str:
     """CSP for pages that show user content, e.g. note fields in the editor."""
     return "; ".join(
         (
             f"script-src {script_src}",
+            f"base-uri http://127.0.0.1:{port}",
             "form-action 'none'",
             TRUSTED_PAGE_CSP,
         )
@@ -140,7 +141,7 @@ def _legacy_editor_content_security_policy(port: int) -> str:
         f"http://127.0.0.1:{port}/_anki/",
         f"http://127.0.0.1:{port}/_addons/",
     )
-    return _untrusted_page_content_security_policy(" ".join(csp_paths))
+    return _untrusted_page_content_security_policy(port, " ".join(csp_paths))
 
 
 _editor_content_security_policy = _legacy_editor_content_security_policy
@@ -178,7 +179,7 @@ def _untrusted_sveltekit_content_security_policy(
     ]
     if script_hash:
         csp_paths.append(script_hash)
-    return _untrusted_page_content_security_policy(" ".join(csp_paths))
+    return _untrusted_page_content_security_policy(port, " ".join(csp_paths))
 
 
 @dataclass
@@ -1445,14 +1446,19 @@ def card_stats() -> bytes:
         assert response is not None
         response.rwkv_retry_pending = True
 
-    for label, value in aqt.rwkv_scheduler.rwkv_card_info_rows(
+    rwkv_info = aqt.rwkv_scheduler.rwkv_card_info(
         reviewer=reviewer,
         card=card,
         fallback_source=_card_stats_fallback_retrievability_source(response),
         request_retry=request_rwkv_retry,
         wait_for_backend=True,
-    ):
+    )
+    for label, value in rwkv_info.rows:
         rows.append(CardInfoRow(label=label, value=value))
+    for seconds, recall, good, easy in rwkv_info.answer_time_recall:
+        response.rwkv_answer_time_recall.add(
+            seconds=seconds, recall=recall, good=good, easy=easy
+        )
 
     hook_start = time.monotonic()
     gui_hooks.card_info_will_add_rows(rows, card)
@@ -1561,6 +1567,8 @@ post_handler_list = [
 
 
 exposed_backend_list = [
+    # DeckConfigService
+    "preview_study_session",
     # CollectionService
     "latest_progress",
     "get_custom_colours",

@@ -1,4 +1,4 @@
-// Copyright: Ankitects Pty Ltd and contributors
+// Copyright: Anki Software, LLC and contributors
 // License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
 
 import { DeckConfig_Config_FsrsVersion, DeckConfigsForUpdate } from "@generated/anki/deck_config_pb";
@@ -35,6 +35,7 @@ for (const includeSameDayReviews of [true, false]) {
             expect(request.fsrsVersion).toBe(DeckConfig_Config_FsrsVersion.SEVEN);
             expect(request.currentParams).toEqual([]);
             expect(request.includeSameDayReviews).toBe(includeSameDayReviews);
+            expect(request.enableSchedulingPenalties).toBe(true);
             const params = [...defaultParams];
             params[0] += 0.1;
             await route.fulfill({
@@ -50,12 +51,12 @@ for (const includeSameDayReviews of [true, false]) {
         });
 
         await page.goto("/deck-options/1");
-        await page.getByRole("radiogroup", { name: "Review scheduler", exact: true })
-            .getByRole("radio", { name: "FSRS-7", exact: true }).check();
-        const advanced = page.locator("details.fsrs-advanced");
-        await advanced.locator("summary").click();
+        await page.getByRole("combobox", { name: "Review scheduler", exact: true }).click();
+        await page.getByRole("option", { name: "FSRS-7", exact: true }).click();
         const parameters = page.getByRole("button", { name: "FSRS Parameters", exact: true }).locator("textarea");
         await expect(parameters).toHaveValue("");
+        await expect(page.getByRole("checkbox", { name: "Use scheduling penalties in FSRS-7 optimization" }))
+            .toBeChecked();
         await page.getByRole("checkbox", { name: "Include same-day reviews in FSRS-7" }).setChecked(
             includeSameDayReviews,
         );

@@ -52,6 +52,33 @@ fn small_precision(precision: StatePrecision) -> rwkv_small::StatePrecision {
         StatePrecision::Int8 => rwkv_small::StatePrecision::Int8,
         StatePrecision::Int4 => rwkv_small::StatePrecision::Int4,
         StatePrecision::Int4CardsInt8Notes => rwkv_small::StatePrecision::Int4CardsInt8Notes,
+        StatePrecision::Int8Compact => rwkv_small::StatePrecision::Int8Compact,
+        StatePrecision::Int4Compact => rwkv_small::StatePrecision::Int4Compact,
+        StatePrecision::CompactCardsInt8 => rwkv_small::StatePrecision::CompactCardsInt8,
+        StatePrecision::CompactCardsInt4 => rwkv_small::StatePrecision::CompactCardsInt4,
+        StatePrecision::LowRankInt8(ranks) => {
+            rwkv_small::StatePrecision::LowRankInt8(small_ranks(ranks))
+        }
+        StatePrecision::LowRankInt6(ranks) => {
+            rwkv_small::StatePrecision::LowRankInt6(small_ranks(ranks))
+        }
+        StatePrecision::CompactLowRank(ranks) => {
+            rwkv_small::StatePrecision::CompactLowRank(small_ranks(ranks))
+        }
+        StatePrecision::CompactLowRankInt6(ranks) => {
+            rwkv_small::StatePrecision::CompactLowRankInt6(small_ranks(ranks))
+        }
+        StatePrecision::CompactLowRankBySize(ranks) => {
+            rwkv_small::StatePrecision::CompactLowRankBySize(small_ranks(ranks))
+        }
+    }
+}
+
+fn small_ranks(ranks: crate::rwkv::RankSchedule) -> rwkv_small::RankSchedule {
+    rwkv_small::RankSchedule {
+        low: ranks.low,
+        switch: ranks.switch,
+        high: ranks.high,
     }
 }
 

@@ -1,4 +1,4 @@
-// Copyright: Ankitects Pty Ltd and contributors
+// Copyright: Anki Software, LLC and contributors
 // License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
 
 import { DeckConfig_Config } from "@generated/anki/deck_config_pb";
@@ -47,6 +47,7 @@ const modelSettingFields = [
     "fsrsDynamicDesiredRetentionFixedTargetDrs",
     "rwkvReviewEnforceGradeOrder",
     "rwkvReviewMinimumReviewsPerDay",
+    "rwkvReviewNewCardsIgnoreMinimumReviews",
     "rwkvReviewCandidateRefreshEnabled",
     "rwkvReviewPrecomputeNextCard",
     "rwkvReviewRefreshInterval",

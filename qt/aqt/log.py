@@ -1,4 +1,4 @@
-# Copyright: Ankitects Pty Ltd and contributors
+# Copyright: Anki Software, LLC and contributors
 # License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
 
 from __future__ import annotations
@@ -7,9 +7,14 @@ import errno
 import logging
 import os
 import sys
-from logging.handlers import TimedRotatingFileHandler
+from collections.abc import Callable, Iterable
+from io import StringIO, TextIOWrapper
+from logging.handlers import RotatingFileHandler, TimedRotatingFileHandler
 from pathlib import Path
-from typing import Optional, cast
+from threading import RLock, get_ident
+from typing import Any, Optional, TextIO, cast
+
+from aqt.log_redaction import redact_log_text
 
 # All loggers with the following prefix will be treated as add-on loggers
 #
@@ -21,7 +26,147 @@ from typing import Optional, cast
 ADDON_LOGGER_PREFIX = "addon."
 
 # Formatter used for all loggers
-FORMATTER = logging.Formatter("%(asctime)s:%(levelname)s:%(name)s: %(message)s")
+_LOG_FORMAT = "%(asctime)s:%(levelname)s:%(name)s: %(message)s"
+FORMATTER = logging.Formatter(_LOG_FORMAT)
+
+
+# A line still being written is kept in memory until it ends. Output that
+# never ends a line, such as a progress bar redrawn with carriage returns, is
+# written in parts of this size instead. Exports redact the joined parts.
+_MAX_UNFINISHED_LINE = 64 * 1024
+
+
+class _RedactingFormatter(logging.Formatter):
+    def format(self, record: logging.LogRecord) -> str:
+        return redact_log_text(super().format(record))
+
+
+def _open_private(handler: logging.FileHandler) -> TextIOWrapper:
+    # Logs can hold personal details, so only the user may read new files.
+    return cast(
+        TextIOWrapper,
+        open(
+            handler.baseFilename,
+            handler.mode,
+            encoding=handler.encoding,
+            errors=handler.errors,
+            opener=lambda path, flags: os.open(path, flags, 0o600),
+        ),
+    )
+
+
+class _AddonLog(TimedRotatingFileHandler):
+    def _open(self) -> TextIOWrapper:
+        return _open_private(self)
+
+
+class ExecutionLog(RotatingFileHandler):
+    """Retain the desktop application's Python console output across restarts."""
+
+    lock: RLock
+    terminator = ""
+
+    def __init__(self, path: Path) -> None:
+        super().__init__(
+            path,
+            maxBytes=2 * 1024 * 1024,
+            backupCount=2,
+            delay=True,
+            encoding="utf-8",
+            errors="backslashreplace",
+        )
+        self.setFormatter(_RedactingFormatter())
+        self.write_error: str | None = None
+        self._partial_lines: dict[tuple[str, int], StringIO] = {}
+
+    def write_console(self, stream: str, text: str) -> None:
+        # print() may write a label, a secret and the newline separately.
+        key = (stream, get_ident())
+        with self.lock:
+            complete, newline, tail = text.rpartition("\n")
+            if newline:
+                partial = self._partial_lines.pop(key, None)
+                if partial:
+                    complete = partial.getvalue() + complete
+                self._write_record(complete + newline)
+            if tail:
+                if key not in self._partial_lines:
+                    self._partial_lines[key] = StringIO()
+                partial = self._partial_lines[key]
+                partial.write(tail)
+                if partial.tell() >= _MAX_UNFINISHED_LINE:
+                    self._write_record(self._partial_lines.pop(key).getvalue())
+
+    def _write_record(self, text: str) -> None:
+        self.handle(logging.LogRecord("console", logging.INFO, "", 0, text, (), None))
+
+    def close(self) -> None:
+        with self.lock:
+            for partial in self._partial_lines.values():
+                self._write_record(partial.getvalue() + "\n")
+            self._partial_lines.clear()
+            super().close()
+
+    def _open(self) -> TextIOWrapper:
+        return _open_private(self)
+
+    def handleError(self, record: logging.LogRecord) -> None:
+        # The default handler prints to stderr, which also feeds this log.
+        self.write_error = str(sys.exc_info()[1])
+
+    def paths(self) -> list[Path]:
+        return [
+            Path(f"{self.baseFilename}.{index}")
+            for index in range(self.backupCount, 0, -1)
+        ] + [Path(self.baseFilename)]
+
+    def snapshot(self, redact_paths: Callable[[str], str] | None = None) -> bytes:
+        """Return the retained log, redacted for sharing.
+
+        redact_paths also masks personal folder names; see
+        aqt.log_redaction.personal_path_redactor.
+        """
+        with self.lock:
+            self.flush()
+            chunks = []
+            for path in self.paths():
+                if path.exists():
+                    chunks.append(path.read_bytes())
+            for partial in self._partial_lines.values():
+                chunks.append(
+                    (partial.getvalue() + "\n").encode(errors="backslashreplace")
+                )
+            if self.write_error:
+                chunks.append(
+                    f"\nExecution log write failed: {self.write_error}\n".encode()
+                )
+        # Older files may predate redaction. Join rotations first because older
+        # versions could rotate between individual writes from the same print().
+        text = redact_log_text(
+            b"".join(chunks).decode("utf-8", errors="surrogateescape")
+        )
+        if redact_paths:
+            text = redact_paths(text)
+        return text.encode("utf-8", errors="surrogateescape")
+
+
+class _LoggedStream:
+    def __init__(self, stream: TextIO, log: ExecutionLog, name: str) -> None:
+        self.stream = stream
+        self.log = log
+        self.name = name
+
+    def write(self, text: str) -> int:
+        if text:
+            self.log.write_console(self.name, text)
+        return self.stream.write(text)
+
+    def writelines(self, lines: Iterable[str]) -> None:
+        for line in lines:
+            self.write(line)
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self.stream, name)
 
 
 class ConsoleHandler(logging.StreamHandler):
@@ -71,10 +216,10 @@ class AnkiLoggerManager(logging.Manager):
             path.parent.mkdir(parents=True, exist_ok=True)
 
             # Keep the last 10 days of logs
-            handler = TimedRotatingFileHandler(
+            handler = _AddonLog(
                 filename=path, when="D", interval=1, backupCount=10, encoding="utf-8"
             )
-            handler.setFormatter(FORMATTER)
+            handler.setFormatter(_RedactingFormatter(_LOG_FORMAT))
 
             logger.addHandler(handler)
 
@@ -92,13 +237,13 @@ def find_addon_logger(module: str) -> logging.Logger | None:
     )
 
 
-def setup_logging(path: Path | str, **kwargs) -> None:
+def setup_logging(path: Path | str, **kwargs) -> ExecutionLog:
     """
     Set up logging for the application.
 
-    Configures the root logger to output logs to stdout by default, with custom
-    handling for add-on logs. The add-on logs are saved to a separate folder and file
-    for each add-on, under the path provided.
+    Mirror Python console output to a rotating execution log under path. Add-on
+    loggers also keep their separate files. If the execution log cannot be
+    opened, continue with console and add-on logging.
 
     Args:
         path (Path): The path where the log files should be stored.
@@ -111,6 +256,16 @@ def setup_logging(path: Path | str, **kwargs) -> None:
     )
     logging.Logger.manager = logger_manager
 
+    # Capture the same formatted records as the console, plus print() and
+    # tracebacks. ErrorHandler forwards stderr to stdout after the UI starts.
+    if isinstance(sys.stdout, _LoggedStream):
+        sys.stdout.log.close()
+        sys.stdout = sys.stdout.stream
+    if isinstance(sys.stderr, _LoggedStream):
+        sys.stderr = sys.stderr.stream
+    execution_log = ExecutionLog(Path(path) / "execution.log")
+    sys.stdout = cast(TextIO, _LoggedStream(sys.stdout, execution_log, "stdout"))
+    sys.stderr = cast(TextIO, _LoggedStream(sys.stderr, execution_log, "stderr"))
     stdout_handler = ConsoleHandler(stream=sys.stdout)
     stdout_handler.setFormatter(FORMATTER)
     logging.basicConfig(handlers=[stdout_handler], force=True, **kwargs)
@@ -123,3 +278,5 @@ def setup_logging(path: Path | str, **kwargs) -> None:
     for logger in silenced_loggers:
         logging.getLogger(logger).setLevel(logging.CRITICAL)
         logging.getLogger(logger).propagate = False
+
+    return execution_log

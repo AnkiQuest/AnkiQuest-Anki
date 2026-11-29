@@ -1,4 +1,4 @@
-// Copyright: Ankitects Pty Ltd and contributors
+// Copyright: Anki Software, LLC and contributors
 // License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
 
 use super::CardStateUpdater;
@@ -22,6 +22,7 @@ impl CardStateUpdater {
         self.card.ease_factor = (next.ease_factor * 1000.0).round() as u16;
         self.card.lapses = next.lapses;
         self.card.remaining_steps = 0;
+        self.card.review_step_secs = None;
         if let Some(position) = current.new_position() {
             self.card.original_position = Some(position)
         }

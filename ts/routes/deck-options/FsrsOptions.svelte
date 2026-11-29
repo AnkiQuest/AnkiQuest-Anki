@@ -1,5 +1,5 @@
 <!--
-Copyright: Ankitects Pty Ltd and contributors
+Copyright: Anki Software, LLC and contributors
 License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
 -->
 <script lang="ts">
@@ -57,6 +57,7 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
         withFsrs7SameDaySettings,
     } from "./fsrs-same-day-settings";
     import {
+        DEFAULT_FSRS7_SCHEDULING_PENALTIES,
         readFsrs7SchedulingPenaltySettings,
         withFsrs7SchedulingPenaltySettings,
     } from "./fsrs-scheduling-penalty-settings";
@@ -92,6 +93,7 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
     import { buildSimulateFsrsRequest } from "./simulate-fsrs-request";
 
     export let state: DeckOptionsState;
+    export let study = false;
     export let openSchedulerHelp: (key: string) => void;
     export let newlyEnabled = false;
     export let effectiveDesiredRetention: number;
@@ -199,7 +201,7 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
     let loadingCustomDecayTable = false;
     let evaluationSearchFilter = "";
     let includeSameDayReviewsInFsrs7 = true;
-    let enableSchedulingPenaltiesInFsrs7 = false;
+    let enableSchedulingPenaltiesInFsrs7 = DEFAULT_FSRS7_SCHEDULING_PENALTIES;
     let checkingSameDayDecision = false;
     $: evaluationSearchFilter = readFsrsSearchSettings($auxData).evaluationSearch;
     $: {
@@ -1332,7 +1334,7 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
             }
             state.clearIncompatibleFsrsParams();
         }
-        state.save(UpdateDeckConfigsMode.COMPUTE_ALL_PARAMS);
+        await state.save(UpdateDeckConfigsMode.COMPUTE_ALL_PARAMS);
     }
 
     function showSimulatorModal(modal: Modal) {
@@ -1543,7 +1545,7 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
                 </div>
             </div>
 
-            <details class="fsrs-advanced m-1">
+            <details class="fsrs-advanced m-1" open={study}>
                 <summary>{tr.deckConfigAdvancedSettings()}</summary>
 
                 <div>
@@ -1569,7 +1571,7 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
                     </SwitchRow>
                     <SwitchRow
                         bind:value={enableSchedulingPenaltiesInFsrs7}
-                        defaultValue={false}
+                        defaultValue={DEFAULT_FSRS7_SCHEDULING_PENALTIES}
                     >
                         <SettingTitle>
                             Use scheduling penalties in FSRS-7 optimization

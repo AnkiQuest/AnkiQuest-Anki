@@ -1,4 +1,4 @@
-// Copyright: Ankitects Pty Ltd and contributors
+// Copyright: Anki Software, LLC and contributors
 // License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
 
 use std::hint::black_box;
@@ -290,7 +290,7 @@ fn benchmark_preset_resolution(col: &mut Collection, count: usize) -> Result<()>
                     }
                     let deck = &decks[&card.original_deck_id.or(card.deck_id)];
                     let config = &configs[&deck.config_id().unwrap()];
-                    presets.insert(card.id, FsrsPreset::from_deck_config(config, deck)?);
+                    presets.insert(card.id, FsrsPreset::from_deck_config(config, Some(deck))?);
                 }
                 original = presets;
             }

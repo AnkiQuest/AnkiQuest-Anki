@@ -1,4 +1,4 @@
-// Copyright: Ankitects Pty Ltd and contributors
+// Copyright: Anki Software, LLC and contributors
 // License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
 
 mod fork_fields;
@@ -16,6 +16,7 @@ pub use anki_proto::deck_config::deck_config::config::NewCardSortOrder;
 pub use anki_proto::deck_config::deck_config::config::QuestionAction;
 pub use anki_proto::deck_config::deck_config::config::ReviewCardOrder;
 pub use anki_proto::deck_config::deck_config::config::ReviewMix;
+pub use anki_proto::deck_config::deck_config::config::SuspendedCardOrder;
 pub use anki_proto::deck_config::deck_config::Config as DeckConfigInner;
 pub(crate) use fork_fields::deck_config_inner_for_storage;
 pub(crate) use fork_fields::restore_fork_fields_from_other;
@@ -23,6 +24,7 @@ pub use schema11::DeckConfSchema11;
 pub use schema11::NewCardOrderSchema11;
 pub(crate) use update::fsrs7_enable_scheduling_penalties;
 pub(crate) use update::fsrs7_optimize_include_same_day_reviews;
+pub(crate) use update::update_deck_limits;
 pub use update::UpdateDeckConfigsRequest;
 
 /// Old deck config and cards table store 250% as 2500.
@@ -34,6 +36,7 @@ use crate::scheduler::states::review::INITIAL_EASE_FACTOR;
 
 define_newtype!(DeckConfigId, i64);
 
+const DECK_OPTIONS_KEY: &str = "jschoreels.deckoptions";
 pub const DEFAULT_REVIEW_FUZZ_BASE: f32 = 1.0;
 pub const DEFAULT_REVIEW_FUZZ_FACTOR_SHORT: f32 = 0.15;
 pub const DEFAULT_REVIEW_FUZZ_FACTOR_MID: f32 = 0.10;
@@ -88,6 +91,9 @@ const DEFAULT_DECK_CONFIG_INNER: DeckConfigInner = DeckConfigInner {
     rwkv_review_refresh_on_exit: false,
     rwkv_review_allow_same_day_review: DEFAULT_RWKV_REVIEW_ALLOW_SAME_DAY_REVIEW,
     same_day_reviews_ignore_review_limit: false,
+    include_suspended_cards_in_learnable_pool: false,
+    suspended_card_order: SuspendedCardOrder::Mixed as i32,
+    new_card_gather_field: String::new(),
     rwkv_review_instant_order_enabled: false,
     rwkv_review_dynamic_preset_replay: false,
     rwkv_review_candidate_refresh_enabled: false,
@@ -98,6 +104,7 @@ const DEFAULT_DECK_CONFIG_INNER: DeckConfigInner = DeckConfigInner {
         DEFAULT_RWKV_REVIEW_FIRST_REVIEW_ELAPSED_FROM_CARD_CREATION,
     rwkv_review_enforce_grade_order: DEFAULT_RWKV_REVIEW_ENFORCE_GRADE_ORDER,
     rwkv_review_minimum_reviews_per_day: 0,
+    rwkv_review_new_cards_ignore_minimum_reviews: false,
     disable_autoplay: false,
     cap_answer_time_to_secs: 60,
     show_timer: false,
@@ -163,7 +170,7 @@ impl DeckConfig {
         let Ok(other) = serde_json::from_slice::<serde_json::Value>(&self.inner.other) else {
             return ReviewMix::MixWithReviews;
         };
-        let Some(metadata) = other.get("jschoreels.deckoptions") else {
+        let Some(metadata) = other.get(DECK_OPTIONS_KEY) else {
             return ReviewMix::MixWithReviews;
         };
         if let Some(value) = metadata.get("intraday_learning_mix") {
@@ -484,6 +491,8 @@ fn ensure_u32_valid(val: &mut u32, default: u32, min: u32, max: u32) {
 
 #[cfg(test)]
 mod tests {
+    use std::assert_matches;
+
     use super::*;
 
     #[test]
@@ -583,5 +592,196 @@ mod tests {
             config.rwkv_review_batch_size,
             DEFAULT_RWKV_REVIEW_BATCH_SIZE
         );
+    }
+
+    #[test]
+    fn get_deck_config_returns_created_config() -> Result<()> {
+        let col = Collection::new();
+        let mut config = DeckConfig::default();
+        config.id.0 = TimestampMillis::now().0;
+        col.storage
+            .add_or_update_deck_config_with_existing_id(&config)?;
+        let returned_config = col.get_deck_config(config.id, false)?;
+        assert_eq!(returned_config, Some(config));
+
+        Ok(())
+    }
+
+    #[test]
+    fn get_deck_config_returns_none_when_flag_is_unset() -> Result<()> {
+        let col = Collection::new();
+        let config = col.get_deck_config(DeckConfigId(TimestampMillis::now().0), false)?;
+        assert_eq!(config, None);
+
+        Ok(())
+    }
+
+    #[test]
+    fn get_deck_config_returns_default_when_flag_is_set() -> Result<()> {
+        let col = Collection::new();
+        let config = col.get_deck_config(DeckConfigId(TimestampMillis::now().0), true)?;
+        assert_matches!(config, Some(_));
+
+        Ok(())
+    }
+
+    #[test]
+    fn get_deck_config_returns_default_even_if_missing_when_flag_is_set() -> Result<()> {
+        let col = Collection::new();
+        col.storage.remove_deck_conf(DeckConfigId(1))?;
+        let config = col.get_deck_config(DeckConfigId(TimestampMillis::now().0), true)?;
+        assert_matches!(config, Some(_));
+
+        Ok(())
+    }
+
+    #[test]
+    fn add_deck_config_inner_uses_usn() -> Result<()> {
+        let mut col = Collection::new();
+        let mut config = DeckConfig::default();
+        let mtime = config.mtime_secs;
+        col.add_deck_config_inner(&mut config, Some(Usn(1)))?;
+        let returned_config = col.get_deck_config(config.id, false)?;
+        assert_eq!(config.usn, Usn(1));
+        assert_ne!(config.mtime_secs, mtime);
+        assert_eq!(returned_config, Some(config));
+
+        Ok(())
+    }
+
+    #[test]
+    fn update_deck_config_inner_uses_usn() -> Result<()> {
+        let mut col = Collection::new();
+        let mut original = DeckConfig::default();
+        col.add_deck_config_undoable(&mut original)?;
+        let mtime = original.mtime_secs;
+        let mut config = original.clone();
+        config.name = "updated".into();
+        col.update_deck_config_inner(&mut config, original, Some(Usn(1)))?;
+        let returned_config = col.get_deck_config(config.id, false)?;
+        assert_eq!(config.usn, Usn(1));
+        assert_ne!(config.mtime_secs, mtime);
+        assert_eq!(returned_config, Some(config));
+
+        Ok(())
+    }
+
+    #[test]
+    fn update_deck_config_inner_ignores_usn_if_identical() -> Result<()> {
+        let mut col = Collection::new();
+        let mut original = DeckConfig::default();
+        col.add_deck_config_undoable(&mut original)?;
+        let mtime = original.mtime_secs;
+        let mut config = original.clone();
+        col.update_deck_config_inner(&mut config, original, Some(Usn(1)))?;
+        let returned_config = col.get_deck_config(config.id, false)?;
+        assert_ne!(config.usn, Usn(1));
+        assert_eq!(config.mtime_secs, mtime);
+        assert_eq!(returned_config, Some(config));
+
+        Ok(())
+    }
+
+    #[test]
+    fn add_or_update_deck_config_adds_config() -> Result<()> {
+        let mut col = Collection::new();
+        let mut config = DeckConfig::default();
+        col.add_or_update_deck_config(&mut config)?;
+        let returned_config = col.get_deck_config(config.id, false)?;
+        assert_eq!(returned_config, Some(config));
+
+        Ok(())
+    }
+
+    #[test]
+    fn add_or_update_deck_config_updates_config() -> Result<()> {
+        let mut col = Collection::new();
+        let mut config = DeckConfig::default();
+        col.add_deck_config_undoable(&mut config)?;
+        config.name = "updated".into();
+        col.add_or_update_deck_config(&mut config)?;
+        let returned_config = col.get_deck_config(config.id, false)?;
+        assert_eq!(returned_config, Some(config));
+
+        Ok(())
+    }
+
+    #[test]
+    fn add_or_update_deck_config_fails_with_not_found() -> Result<()> {
+        let mut col = Collection::new();
+        let mut config = DeckConfig::default();
+        config.id.0 = TimestampMillis::now().0;
+        assert_matches!(
+            col.add_or_update_deck_config(&mut config),
+            Err(AnkiError::NotFound { .. })
+        );
+
+        Ok(())
+    }
+
+    #[test]
+    fn add_or_update_deck_config_legacy_adds_config() -> Result<()> {
+        let mut col = Collection::new();
+        let mut config = DeckConfig::default();
+        col.add_or_update_deck_config_legacy(&mut config)?;
+        let returned_config = col.get_deck_config(config.id, false)?;
+        assert_eq!(returned_config, Some(config));
+
+        Ok(())
+    }
+
+    #[test]
+    fn add_or_update_deck_config_legacy_updates_config() -> Result<()> {
+        let mut col = Collection::new();
+        let mut config = DeckConfig::default();
+        col.add_deck_config_undoable(&mut config)?;
+        config.name = "updated".into();
+        col.add_or_update_deck_config_legacy(&mut config)?;
+        let returned_config = col.get_deck_config(config.id, false)?;
+        assert_eq!(returned_config, Some(config));
+
+        Ok(())
+    }
+
+    #[test]
+    fn add_or_update_deck_config_legacy_uses_provided_id() -> Result<()> {
+        let mut col = Collection::new();
+        let mut config = DeckConfig::default();
+        config.id.0 = TimestampMillis::now().0;
+        col.add_or_update_deck_config_legacy(&mut config)?;
+        let returned_config = col.get_deck_config(config.id, false)?;
+        assert_eq!(returned_config, Some(config));
+
+        Ok(())
+    }
+
+    #[test]
+    fn remove_deck_config_inner_removes_config() -> Result<()> {
+        let mut col = Collection::new();
+        let mut config = DeckConfig::default();
+        let stamps = col.storage.get_collection_timestamps()?;
+        col.add_deck_config_undoable(&mut config)?;
+        col.remove_deck_config_inner(config.id)?;
+        assert_eq!(col.get_deck_config(config.id, false)?, None);
+        // Schema should be modified
+        assert_ne!(
+            col.storage.get_collection_timestamps()?.schema_change,
+            stamps.schema_change
+        );
+
+        Ok(())
+    }
+
+    #[test]
+    fn remove_deck_config_inner_fails_on_default_config() -> Result<()> {
+        let mut col = Collection::new();
+        let config = col.get_deck_config(DeckConfigId(1), true)?.unwrap();
+
+        assert_matches!(
+            col.remove_deck_config_inner(config.id),
+            Err(AnkiError::InvalidInput { .. })
+        );
+
+        Ok(())
     }
 }

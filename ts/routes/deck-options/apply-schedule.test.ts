@@ -1,4 +1,4 @@
-// Copyright: Ankitects Pty Ltd and contributors
+// Copyright: Anki Software, LLC and contributors
 // License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
 
 import { DeckConfig_Config, DeckConfig_Config_FsrsVersion } from "@generated/anki/deck_config_pb";
@@ -15,6 +15,7 @@ test("each schedule category can be copied independently", () => {
         fsrsParams7: Array(34).fill(2),
         rwkvReviewMinElapsedSecs: 60,
         rwkvReviewPrecomputeNextCard: false,
+        rwkvReviewNewCardsIgnoreMinimumReviews: true,
         maximumReviewInterval: 1000,
         newPerDay: 50,
     });
@@ -43,6 +44,7 @@ test("each schedule category can be copied independently", () => {
                     expect(updated.fsrsParams7).toEqual(Array(34).fill(settings ? 2 : 1));
                     expect(updated.rwkvReviewMinElapsedSecs).toBe(settings ? 60 : 10);
                     expect(updated.rwkvReviewPrecomputeNextCard).toBe(!settings);
+                    expect(updated.rwkvReviewNewCardsIgnoreMinimumReviews).toBe(settings);
                     expect(updated.maximumReviewInterval).toBe(settings ? 1000 : 500);
                     expect(updated.newPerDay).toBe(20);
                 }
@@ -92,24 +94,24 @@ test("copied model parameter arrays can be edited independently", () => {
 test("copying auxiliary model settings preserves add-on data and resets absent options to their defaults", () => {
     const target = {
         fsrs7IncludeSameDayEvaluate: false,
-        fsrs7EnableSchedulingPenalties: true,
+        fsrs7EnableSchedulingPenalties: false,
         fsrsEvaluationSearch: "deck:Old",
         addon: { enabled: true },
     };
     expect(withCopiedScheduleAuxData(target, {})).toEqual({
         fsrs7IncludeSameDayOptimize: true,
-        fsrs7EnableSchedulingPenalties: false,
+        fsrs7EnableSchedulingPenalties: true,
         fsrsEvaluationSearch: "",
         addon: { enabled: true },
     });
     expect(withCopiedScheduleAuxData({}, {
         fsrs7IncludeSameDayOptimize: false,
-        fsrs7EnableSchedulingPenalties: true,
+        fsrs7EnableSchedulingPenalties: false,
         fsrsEvaluationSearch: "tag:study",
         addon: { enabled: false },
     })).toEqual({
         fsrs7IncludeSameDayOptimize: false,
-        fsrs7EnableSchedulingPenalties: true,
+        fsrs7EnableSchedulingPenalties: false,
         fsrsEvaluationSearch: "tag:study",
     });
 });

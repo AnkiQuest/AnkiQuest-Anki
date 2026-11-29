@@ -1,4 +1,4 @@
-// Copyright: Ankitects Pty Ltd and contributors
+// Copyright: Anki Software, LLC and contributors
 // License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
 
 syntax = "proto3";
@@ -23,6 +23,9 @@ service ImportExportService {
   rpc ExportCardCsv(ExportCardCsvRequest) returns (generic.UInt32);
   rpc ImportJsonFile(generic.String) returns (ImportResponse);
   rpc ImportJsonString(generic.String) returns (ImportResponse);
+  rpc ExportCampaignPackage(ExportCampaignPackageRequest)
+      returns (generic.Empty);
+  rpc GetCampaignReviewCounts(generic.Empty) returns (CampaignReviewCounts);
 }
 
 // Implicitly includes any of the above methods that are not listed in the
@@ -32,6 +35,30 @@ service BackendImportExportService {
       returns (generic.Empty);
   rpc ExportCollectionPackage(ExportCollectionPackageRequest)
       returns (generic.Empty);
+}
+
+// Only the explicitly selected content is written to a campaign snapshot.
+message CampaignNotetypeSelection {
+  int64 notetype_id = 1;
+  // "id:<id>:<name>" keys, or "name:<name>" for legacy items without IDs.
+  repeated string fields = 2;
+  repeated string templates = 3;
+}
+
+message ExportCampaignPackageRequest {
+  string out_path = 1;
+  repeated CampaignNotetypeSelection selections = 2;
+  string collection_id = 3;
+  repeated int64 home_deck_ids = 4;
+}
+
+message CampaignReviewCounts {
+  message Group {
+    int64 home_deck_id = 1;
+    int64 notetype_id = 2;
+    uint64 reviews = 3;
+  }
+  repeated Group groups = 1;
 }
 
 message ImportCollectionPackageRequest {

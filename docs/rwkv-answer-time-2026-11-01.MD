@@ -1,5 +1,7 @@
 # Answer-time head for the small model, leak-free, cool-down from epoch 25 (SM72) — 2026-11-01
 
+> **Update 2026-11-16.** Every size now has answer-time heads, from the time heads for the family (SM117), and the show-time retrain (SM92)'s head was replaced by its head from the time heads for the family (SM117) (show-time inputs, same-day reviews included, head format 2); see [answer-time heads for every size](rwkv-time-heads-2026-11-16.MD). The default small model (SM63, folder `sm72e25`) keeps the head described here. Throughout, the answer time is the whole time on the card, front and back: from the question shown to the grade press, capped at the preset's maximum answer seconds, so "recalled and answered within S s" includes reading the back.
+
 The default small model (key `sm72e25`) now ships with an optional **answer-time head**: the answer-time head on richer frozen features (SM82c). It predicts how long the next answer will take, separately for Again, Hard, Good and Easy, and Card Info shows the result. Scheduling is unchanged: no interval, queue order, desired-retention rule, simulator or statistic reads the prediction.
 
 ## What ships
@@ -46,9 +48,9 @@ The tolerance is the existing 1e−5 (1e−6 for the history features). Max abs 
 
 ## Where it is computed and shown
 
-- Native runtime: `RwkvInference::predict_answer_times(requests, history)` (`rslib/src/rwkv/engine.rs`), dispatched by `RwkvRuntime`; the bridge exposes `has_answer_time_head()` and `predict_answer_times(requests, history)`, which returns per query the median seconds per grade, P(under 3.9 s) per grade, the grade-mixed median and the Instant head's grade probabilities.
+- Native runtime: `RwkvInference::predict_answer_times(requests, history)` (`rslib/src/rwkv/engine.rs`), dispatched by `RwkvRuntime`; the bridge exposes `has_answer_time_head()` and `predict_answer_times(requests, history)`, which returns per query the median seconds per grade, P(under 3.9 s) per grade, the grade-mixed median and the Instant head's grade probabilities. `predict_answer_times_with_thresholds(requests, history, thresholds)` retains these outputs and adds P(time under threshold | grade) for each requested threshold from 0.5 through 60 seconds. Thresholds inside the 16 bins use linear interpolation in log time, matching the median's assumption; the open-ended first and last bins are not interpolated.
 - History features: the collection RPC `RwkvAnswerTimeHistoryFeatures` visits the canonical RWKV history once (the traversal the full warm-up uses) and returns the features of the requested cards; the desktop caches the result until the review log or the ignored reviews change.
-- Card Info (`qt/aqt/rwkv_scheduler.py`, `qt/aqt/rwkv_answer_time.py`): **RWKV : Answer Time by Button** and **RWKV : Expected Answer Time** after the RWKV retrievability rows, only when the head is loaded and the card's previous review was on an earlier day.
+- Card Info (`qt/aqt/rwkv_scheduler.py`, `qt/aqt/rwkv_answer_time.py`): **RWKV : Answer Time by Button**, **RWKV : Expected Answer Time**, and probabilities of answering under 2, 4, 6, 8, 10, 15, 20 and 30 seconds if the answer is Good, only when the head is loaded and the card's previous review was on an earlier day. Its separate recall-within-answer-time graph shows Success and Hard or better (both sum Hard, Good and Easy), Good or better (Good plus Easy), and Easy, weighted by the active RWKV button probabilities shown in Card Info, including the Instant model when paired. This estimates the joint chance of each outcome and answering within the time limit, not whether answering faster causes better recall. Since the rolling per-user recalibration (SM175), the graph shows recalibrated values once the user has 1,000 time-labelled reviews before the current 7-day block ([details](rwkv-answer-time-recal-2026-11-26.MD)).
 
 ## Verification
 

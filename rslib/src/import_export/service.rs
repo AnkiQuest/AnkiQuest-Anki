@@ -1,4 +1,4 @@
-// Copyright: Ankitects Pty Ltd and contributors
+// Copyright: Anki Software, LLC and contributors
 // License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
 use anki_proto::generic;
 use anki_proto::import_export::import_response::Log as NoteLog;
@@ -39,6 +39,19 @@ impl crate::services::ImportExportService for Collection {
             None,
         )
         .map(Into::into)
+    }
+
+    fn get_campaign_review_counts(
+        &mut self,
+    ) -> Result<anki_proto::import_export::CampaignReviewCounts> {
+        self.campaign_review_counts()
+    }
+
+    fn export_campaign_package(
+        &mut self,
+        input: anki_proto::import_export::ExportCampaignPackageRequest,
+    ) -> Result<()> {
+        self.write_campaign_package(input)
     }
 
     fn get_csv_metadata(

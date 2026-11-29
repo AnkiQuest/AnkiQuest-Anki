@@ -1,4 +1,4 @@
-// Copyright: Ankitects Pty Ltd and contributors
+// Copyright: Anki Software, LLC and contributors
 // License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
 
 import type { PlainMessage } from "@bufbuild/protobuf";
@@ -33,6 +33,10 @@ export type DeckOptionsId = bigint;
 export const RWKV_MODEL_BIG = "legacy";
 export const RWKV_MODEL_SMALL = "sm72e25";
 export const RWKV_MODEL_TINY = "tiny";
+// The profile's default stored state precision, as
+// RWKV_STATE_PRECISION_DEFAULT in qt/aqt/rwkv_precision.py (the backend always
+// sends the profile's value; this is only the fallback).
+export const RWKV_DEFAULT_STATE_PRECISION = "compact_lowrank";
 /** Older small models (and the default small model (SM63) by its own value):
  * still run until a save, which stores Small instead. */
 export const RWKV_OLDER_SMALL_MODELS = ["sm40", "sm36", "sm55", "sm56", "sm72", "sm72e20", "sm63"];
@@ -104,6 +108,7 @@ export class DeckOptionsState {
     readonly configList: Readable<ConfigListEntry[]>;
     readonly cardStateCustomizer: Writable<string>;
     readonly currentDeck: DeckConfigsForUpdate_CurrentDeck;
+    readonly fieldNames: string[];
     readonly deckLimits: Writable<DeckConfigsForUpdate_CurrentDeck_Limits>;
     readonly rwkvRespectSubdeckMinimums: Writable<boolean>;
     readonly rwkvApplyRespectSubdeckMinimumsToChildren: Writable<boolean> = writable(false);
@@ -145,10 +150,11 @@ export class DeckOptionsState {
     constructor(targetDeckId: DeckOptionsId, data: DeckConfigsForUpdate) {
         this.targetDeckId = targetDeckId;
         this.currentDeck = data.currentDeck!;
+        this.fieldNames = data.fieldNames;
         this.rwkvProfileSettings = writable(
             data.rwkvProfileSettings ?? new RwkvProfileSettings({
                 model: RWKV_MODEL_SMALL,
-                statePrecision: "cards_int4_notes_int8",
+                statePrecision: RWKV_DEFAULT_STATE_PRECISION,
             }),
         );
         this.rwkvCollectionCounts = data.rwkvCollectionCounts

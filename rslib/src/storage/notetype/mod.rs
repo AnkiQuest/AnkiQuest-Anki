@@ -1,4 +1,4 @@
-// Copyright: Ankitects Pty Ltd and contributors
+// Copyright: Anki Software, LLC and contributors
 // License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
 
 use std::collections::HashMap;
@@ -404,6 +404,13 @@ impl SqliteStorage {
         self.db
             .prepare_cached("SELECT name FROM fields WHERE ntid = ? ORDER BY ord")?
             .query_and_then([notetype_id], |row| Ok(row.get(0)?))?
+            .collect()
+    }
+
+    pub(crate) fn all_field_names(&self) -> Result<Vec<String>> {
+        self.db
+            .prepare_cached("SELECT DISTINCT name FROM fields ORDER BY name")?
+            .query_and_then([], |row| Ok(row.get(0)?))?
             .collect()
     }
 }

@@ -1,4 +1,4 @@
-// Copyright: Ankitects Pty Ltd and contributors
+// Copyright: Anki Software, LLC and contributors
 // License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
 
 use std::borrow::Cow;
@@ -18,6 +18,7 @@ use rusqlite::functions::FunctionFlags;
 use rusqlite::params;
 use rusqlite::trace::TraceEvent;
 use rusqlite::types::FromSqlError;
+use rusqlite::types::Value as SqlValue;
 use rusqlite::types::ValueRef;
 use rusqlite::Connection;
 use serde_json::Value;
@@ -34,6 +35,7 @@ use crate::prelude::*;
 use crate::scheduler::timing::local_minutes_west_for_stamp;
 use crate::scheduler::timing::v1_creation_date;
 use crate::storage::card::data::CardData;
+use crate::text::strip_html_preserving_media_filenames;
 use crate::text::without_combining;
 use crate::text::CowMapping;
 
@@ -81,12 +83,25 @@ fn open_or_create_collection_db(
     db.set_prepared_statement_cache_capacity(50);
 
     add_field_index_function(&db)?;
+    add_field_sort_value_function(&db)?;
     add_regexp_function(&db)?;
     add_regexp_fields_function(&db)?;
     add_regexp_tags_function(&db)?;
     add_process_text_function(&db)?;
     add_fnvhash_function(&db)?;
     add_extract_original_position_function(&db)?;
+    db.create_scalar_function(
+        "review_step_due_at",
+        1,
+        FunctionFlags::SQLITE_DETERMINISTIC,
+        |ctx| {
+            let data: CardData = ctx.get(0)?;
+            Ok(
+                crate::card::review_step_due_at(data.last_review_time, data.review_step_secs)
+                    .map(|due| due.0),
+            )
+        },
+    )?;
     add_extract_custom_data_function(&db)?;
     add_extract_fsrs_variable(&db)?;
     add_extract_fsrs_retrievability(&db)?;
@@ -245,6 +260,37 @@ fn add_field_index_function(db: &Connection) -> rusqlite::Result<()> {
             let mut fields = ctx.get_raw(0).as_str()?.split('\x1f');
             let idx: u16 = ctx.get(1)?;
             Ok(fields.nth(idx as usize).unwrap_or("").to_string())
+        },
+    )
+}
+
+/// Return a SQLite number, text, or NULL so ORDER BY can compare field values
+/// without treating a partial number like "10a" as numeric.
+fn add_field_sort_value_function(db: &Connection) -> rusqlite::Result<()> {
+    db.create_scalar_function(
+        "field_sort_value",
+        2,
+        FunctionFlags::SQLITE_DETERMINISTIC,
+        |ctx| {
+            if ctx.get_raw(0) == ValueRef::Null {
+                return Ok(SqlValue::Null);
+            }
+            let raw = ctx.get_raw(0).as_str()?;
+            let field = if ctx.get::<bool>(1)? {
+                strip_html_preserving_media_filenames(raw)
+            } else {
+                Cow::Borrowed(raw)
+            };
+            let value = field.trim();
+            Ok(if value.is_empty() {
+                SqlValue::Null
+            } else if let Ok(number) = value.parse::<i64>() {
+                SqlValue::Integer(number)
+            } else if let Some(number) = value.parse::<f64>().ok().filter(|n| n.is_finite()) {
+                SqlValue::Real(number)
+            } else {
+                SqlValue::Text(value.into())
+            })
         },
     )
 }
@@ -463,6 +509,21 @@ fn add_extract_fsrs_variable(db: &Connection) -> rusqlite::Result<()> {
     )
 }
 
+/// The scalar SQL functions have no model parameters. Anchor their legacy
+/// forgetting curve at the card's public S90.
+fn legacy_curve_retrievability(
+    state: crate::card::FsrsMemoryState,
+    seconds: u32,
+    decay: f32,
+) -> f32 {
+    let scalar_state = fsrs::MemoryState {
+        stability: state.stability,
+        stability_fast: state.stability,
+        difficulty: state.difficulty,
+    };
+    current_retrievability(scalar_state, seconds as f32 / 86_400.0, decay)
+}
+
 /// eg. extract_fsrs_retrievability(card.data, card.due, card.ivl,
 /// timing.days_elapsed, timing.next_day_at, timing.now) -> float | null
 fn add_extract_fsrs_retrievability(db: &Connection) -> rusqlite::Result<()> {
@@ -512,9 +573,9 @@ fn add_extract_fsrs_retrievability(db: &Connection) -> rusqlite::Result<()> {
                 (today as u32).saturating_sub(review_day) * 86_400
             };
             let decay = card_data.decay.unwrap_or(FSRS5_DEFAULT_DECAY);
-            let retrievability = card_data.memory_state().map(|state| {
-                current_retrievability(state.into(), seconds_elapsed as f32 / 86_400.0, decay)
-            });
+            let retrievability = card_data
+                .memory_state()
+                .map(|state| legacy_curve_retrievability(state, seconds_elapsed, decay));
             Ok(retrievability)
         },
     )
@@ -582,12 +643,8 @@ fn add_extract_fsrs_relative_retrievability(db: &Connection) -> rusqlite::Result
                                 secs_elapsed
                             };
 
-                        let current_retrievability = current_retrievability(
-                            state.into(),
-                            seconds_elapsed as f32 / 86_400.0,
-                            decay,
-                        )
-                        .max(0.0001);
+                        let current_retrievability =
+                            legacy_curve_retrievability(state, seconds_elapsed, decay).max(0.0001);
 
                         return Ok(Some(
                             -(current_retrievability.powf(-1.0 / decay) - 1.)
@@ -831,9 +888,171 @@ impl Display for SqlSortOrder {
 
 #[cfg(test)]
 mod test {
+    use anki_io::new_tempfile;
+
     use super::*;
+    use crate::collection::CollectionBuilder;
+    use crate::error::DbError;
     use crate::scheduler::answering::test::v3_test_collection;
     use crate::storage::card::ReviewOrderSubclause;
+    use crate::tests::NoteAdder;
+
+    fn test_tr() -> I18n {
+        I18n::template_only()
+    }
+
+    /// Builds a fresh on-disk collection, stamps the given schema version into
+    /// the `col` table, closes it without downgrading, then reopens it through
+    /// the migration gate and returns the resulting error kind.
+    fn open_error_kind_for_schema_version(ver: u8) -> DbErrorKind {
+        let tempfile = new_tempfile().unwrap();
+        {
+            let col = CollectionBuilder::default()
+                .set_collection_path(tempfile.path())
+                .build()
+                .unwrap();
+            col.storage
+                .db
+                .execute("update col set ver = ?", params![ver])
+                .unwrap();
+            col.close(None).unwrap();
+        }
+        let err =
+            SqliteStorage::open_or_create(tempfile.path(), &test_tr(), false, false).unwrap_err();
+        match err {
+            AnkiError::DbError {
+                source: DbError { kind, .. },
+            } => kind,
+            other => panic!("expected DbError, got {other:?}"),
+        }
+    }
+
+    /// Reads the persisted schema version with a raw connection, so no upgrade
+    /// is triggered.
+    fn stored_schema_version(path: &Path) -> u8 {
+        Connection::open(path)
+            .unwrap()
+            .query_row("select ver from col", [], |r| r.get(0))
+            .unwrap()
+    }
+
+    #[test]
+    fn open_rejects_schema_older_than_minimum() {
+        assert_eq!(
+            open_error_kind_for_schema_version(SCHEMA_MIN_VERSION - 1),
+            DbErrorKind::FileTooOld
+        );
+    }
+
+    #[test]
+    fn open_rejects_schema_newer_than_maximum() {
+        assert_eq!(
+            open_error_kind_for_schema_version(SCHEMA_MAX_VERSION + 1),
+            DbErrorKind::FileTooNew
+        );
+    }
+
+    #[test]
+    fn open_rejects_intermediate_schema_versions_12_and_13() {
+        // versions 12 and 13 require a clean shutdown back to 11 first
+        assert_eq!(
+            open_error_kind_for_schema_version(12),
+            DbErrorKind::FileTooNew
+        );
+        assert_eq!(
+            open_error_kind_for_schema_version(13),
+            DbErrorKind::FileTooNew
+        );
+    }
+
+    #[test]
+    fn rejected_schema_leaves_version_and_collection_data_unchanged() {
+        for ver in [SCHEMA_MIN_VERSION - 1, 12, 13, SCHEMA_MAX_VERSION + 1] {
+            let tempfile = new_tempfile().unwrap();
+            let mut col = CollectionBuilder::default()
+                .set_collection_path(tempfile.path())
+                .build()
+                .unwrap();
+            let note = NoteAdder::basic(&mut col)
+                .fields(&["Preserved question", "Preserved answer"])
+                .add(&mut col);
+            let original_note = col.storage.get_note(note.id).unwrap().unwrap();
+            let cards = col.storage.get_all_cards();
+            col.storage
+                .db
+                .execute("update col set ver = ?", params![ver])
+                .unwrap();
+            let collection_change = TimestampMillis(1_600_000_000_000);
+            col.storage.set_modified_time(collection_change).unwrap();
+            col.close(None).unwrap();
+
+            SqliteStorage::open_or_create(tempfile.path(), &test_tr(), false, false).unwrap_err();
+
+            assert_eq!(stored_schema_version(tempfile.path()), ver, "schema {ver}");
+            // A rejected open must be side-effect free, so the modification time
+            // is left untouched (read before restoring the version below).
+            let mod_after: i64 = Connection::open(tempfile.path())
+                .unwrap()
+                .query_row("select mod from col", [], |r| r.get(0))
+                .unwrap();
+            assert_eq!(mod_after, collection_change.0, "schema {ver}");
+            // Only the version marker was changed in setup; restore it to verify
+            // that rejection left the collection readable and its data intact.
+            Connection::open(tempfile.path())
+                .unwrap()
+                .execute("update col set ver = ?", params![SCHEMA_MAX_VERSION])
+                .unwrap();
+            let col = CollectionBuilder::default()
+                .set_collection_path(tempfile.path())
+                .build()
+                .unwrap();
+            assert_eq!(
+                col.storage.get_note(note.id).unwrap(),
+                Some(original_note),
+                "schema {ver}"
+            );
+            assert_eq!(col.storage.get_all_cards(), cards, "schema {ver}");
+        }
+    }
+
+    #[test]
+    fn fresh_collection_is_created_at_latest_schema_version() {
+        let tempfile = new_tempfile().unwrap();
+        let col = CollectionBuilder::default()
+            .set_collection_path(tempfile.path())
+            .build()
+            .unwrap();
+
+        let ver: u8 = col.storage.db_scalar("select ver from col").unwrap();
+
+        assert_eq!(ver, SCHEMA_MAX_VERSION);
+    }
+
+    #[test]
+    fn close_downgrades_stored_schema_version_to_v11() {
+        let tempfile = new_tempfile().unwrap();
+        let col = CollectionBuilder::default()
+            .set_collection_path(tempfile.path())
+            .build()
+            .unwrap();
+
+        col.close(Some(SchemaVersion::V11)).unwrap();
+
+        assert_eq!(stored_schema_version(tempfile.path()), SCHEMA_MIN_VERSION);
+    }
+
+    #[test]
+    fn close_at_latest_version_leaves_schema_unchanged() {
+        let tempfile = new_tempfile().unwrap();
+        let col = CollectionBuilder::default()
+            .set_collection_path(tempfile.path())
+            .build()
+            .unwrap();
+
+        col.close(Some(SchemaVersion::V18)).unwrap();
+
+        assert_eq!(stored_schema_version(tempfile.path()), SCHEMA_MAX_VERSION);
+    }
 
     #[test]
     fn collection_open_recreates_corrupt_retrievability_cache() -> Result<()> {
@@ -924,6 +1143,28 @@ mod test {
                 |row| row.get(0),
             )?;
             assert_eq!(matched, expected, "pattern={pattern}, indices={indices}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn legacy_retrievability_sql_uses_public_stability() -> rusqlite::Result<()> {
+        let db = Connection::open_in_memory()?;
+        add_extract_fsrs_retrievability(&db)?;
+        add_extract_fsrs_relative_retrievability(&db)?;
+        // At the public S90, both cards are exactly due for a 90% target.
+        for data in [
+            r#"{"s":20,"s_int":40,"s_fast":3,"d":5,"decay":0.2,"dr":0.9}"#,
+            r#"{"s":20,"d":5,"decay":0.2,"dr":0.9}"#,
+        ] {
+            let (r, relative): (f32, f32) = db.query_row(
+                "select extract_fsrs_retrievability(?1, 20, 20, 20, 0, 0),
+                        extract_fsrs_relative_retrievability(?1, 20, 20, 20, 0, 0)",
+                [data],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )?;
+            assert!((r - 0.9).abs() < 1e-5, "{r}");
+            assert!((relative + 1.0).abs() < 1e-5, "{relative}");
         }
         Ok(())
     }

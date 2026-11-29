@@ -23,6 +23,7 @@ Last reviewed: 2026-10-28.
 - [Anki: mobile-support reply](https://discord.com/channels/368267295601983490/1347982145418694747/1553731488997052537)
 - [Reddit: fork description](https://www.reddit.com/r/Anki/comments/1w0p9qc/comment/paqq1oe/)
 - [SRS benchmark: RWKV features](https://github.com/open-spaced-repetition/srs-benchmark#features-note)
+- GitHub, 2026-10-31 — [FSRS7-Instant experiment](https://github.com/open-spaced-repetition/srs-benchmark/pull/360)
 
 ## Table of contents
 
@@ -35,6 +36,7 @@ Last reviewed: 2026-10-28.
   - [Does RWKV adapt to different users and subjects?](#does-rwkv-adapt-to-different-users-and-subjects)
 - [2. RWKV-Instant and RWKV-Curve](#2-rwkv-instant-and-rwkv-curve)
   - [How do RWKV-Instant and RWKV-Curve differ?](#how-do-rwkv-instant-and-rwkv-curve-differ)
+  - [Why does fresh review information matter?](#why-does-fresh-review-information-matter)
   - [How do intervals and desired retention fit in?](#how-do-intervals-and-desired-retention-fit-in)
   - [How do answer buttons affect the model?](#how-do-answer-buttons-affect-the-model)
 - [3. Collection, deck, and preset scope](#3-collection-deck-and-preset-scope)
@@ -162,42 +164,56 @@ closer fit for a user who wants a conventional interval display while still
 using RWKV's learned representation. This distinction is also illustrated in
 the [RWKV-Curve/Instant discussion](https://discord.com/channels/368267295601983490/1526305928603766784/1552363440973025311).
 
+### Why does fresh review information matter?
+
+An experimental
+[FSRS7-Instant study](https://github.com/open-spaced-repetition/srs-benchmark/pull/360)
+keeps FSRS-7's formula and updates its 34 parameters after each review. On users
+1–300, it reports 7.1% lower per-user mean LogLoss than FSRS-7 when predictions
+use parameters updated up to review time (0.3269 versus 0.3519). When predictions
+instead use parameters from just after the card's previous review, the reported
+change is +0.4%, with the 95% confidence interval for the paired LogLoss
+difference including zero. The scheduling-time comparison therefore shows no
+comparable improvement.
+
+These results support the value of fresh review information for predicting
+current retrievability. They remain experimental prediction-accuracy results;
+they do not measure achieved retention or review workload. For the practical
+effect on the displayed count, see
+[How should I interpret the due count in RWKV-Instant?](FAQ.md#how-should-i-interpret-the-due-count-in-rwkv-instant)
+
 ### Which model does RWKV-Instant use?
 
-Each size runs only its own two models of the RWKV family release (since
-2026-11-13, the family wiring (SM114)): a two-head model and an Instant-Only model.
-With the default size, Small, a profile whose presets use both RWKV-Instant and
-RWKV-Curve runs RWKV-Instant on the Small Instant-Only model (SM98, the show-time
-instant-only model, stage 2), trained only to predict the next answer when a card
-is shown. Tiny uses the Tiny Instant-Only model (SM101), and Big uses its own
-show-time instant-only big model (SM99). On 722 held-out users SM98's Instant
-LogLoss is 0.248% lower than the
-show-time retrain's (SM92), which RWKV-Instant used before, and 0.554% lower than
-the small model's (SM63) (both % of the big model (1 leak-free epoch)'s
-normal-input Instant LogLoss). Neither SM98 nor SM101 has a trained forgetting curve:
+Each size runs only its own two models (since 2026-11-13, the family wiring
+(SM114); the models below are those of the 2026-11 release candidate): a two-head
+model and an Instant-Only model. With the default size, Small, a profile whose
+presets use both RWKV-Instant and RWKV-Curve runs RWKV-Instant on the longer Small
+Instant-Only model (SM113), trained only to predict the next answer when a card is
+shown. Tiny uses the six-layer Tiny Instant-Only model (SM130), and Big uses its own
+show-time instant-only big model (SM99). On 722 held-out users (show-time inputs)
+SM113's Instant LogLoss is within 0.01% of SM99's, and the six-layer Tiny's 0.58%
+above it. No Instant-Only model has a trained forgetting curve:
 
 - When no preset uses RWKV-Curve (neither as scheduler nor as RWKV-Instant's
-  fallback), the size's Instant-Only model runs alone, one model state: the Small
-  Instant-Only model (SM98) for Small, the Tiny Instant-Only model (SM101) for
-  Tiny, the show-time instant-only big model (SM99) for Big. Due dates, intervals and memory
-  states come from the FSRS fallback, Card Info shows FSRS stability and
-  retrievability without the RWKV-Curve S90 and answer-time rows, and the RWKV
+  fallback), the size's Instant-Only model runs alone, one model state: the longer
+  Small Instant-Only model (SM113) for Small, the six-layer Tiny Instant-Only model
+  (SM130) for Tiny, the show-time instant-only big model (SM99) for Big. Due dates,
+  intervals and memory states come from the FSRS fallback, Card Info shows FSRS
+  stability and retrievability without the RWKV-Curve S90 (the answer-time estimate
+  comes from the Instant-Only model's own head), and the RWKV
   workload simulation is unavailable (Deck Options says to turn on RWKV-Curve in a
   preset first).
 - When presets use both, the Instant-Only model runs beside the size's two-head
-  model, which gives RWKV-Curve, the RWKV intervals, the workload simulation and
-  the answer-time estimate: for Small the show-time retrain (SM92), for Tiny the
-  Tiny two-head model (SM106), for Big the show-time big model (SM91s2). Only
-  Small's has an answer-time head; Big and Tiny show no RWKV answer-time estimate.
-  That keeps two model states, and answers replay on both. **Use one model for
-  RWKV** under Advanced makes both schedulers share the size's two-head model
-  instead (one model state; the pair's state is rebuilt once). With Small, the
-  show-time retrain (SM92) ties the former default small model (SM63) on the curve
-  on 722 held-out users (−0.019% [−0.092, +0.085]) and predicts Instant 0.305%
-  better [−0.405, −0.232] (both % of the big model (1 leak-free epoch)'s LogLoss).
-  With Tiny, the Tiny two-head model (SM106) has Curve LogLoss 0.11% and Instant
-  LogLoss 0.18% higher than the show-time retrain (SM92). The setting has no
-  effect without RWKV-Curve.
+  model, which gives RWKV-Curve, the RWKV intervals and the workload simulation:
+  for Small the show-time two-head cool-down for Small (SM118), for Tiny the
+  six-layer Tiny two-head model (SM130), for Big the show-time big model (SM91s2).
+  The answer-time estimate comes from the Instant-Only model's head (every model
+  has one). That keeps two model states, and answers replay on both. **Use one
+  model for RWKV** under Advanced makes both schedulers share the size's two-head
+  model instead (one model state; the pair's state is rebuilt once). On 722
+  held-out users the shared two-head model's Instant LogLoss is 0.24% higher than
+  the Instant-Only model's for Small (SM118 vs SM113) and 0.20% higher for Tiny.
+  The setting has no effect without RWKV-Curve.
 
 Saving a model size or the one-model setting applies the new choice immediately.
 If it changes the models in use, Anki offers to rebuild RWKV state from history;
@@ -304,9 +320,10 @@ The interval rules have a few exceptions:
 
 - Disabling review fuzz leaves the load balancer without a range of days to
   choose from, so it cannot spread reviews across days even if its switch is on.
-- Curve's generated intraday intervals below 12 hours use exact seconds when
-  same-day reviews and learning queues are enabled. Neither setting applies to
-  those intraday intervals or configured learning/relearning step delays.
+- Curve uses seconds for generated intervals below 12 hours in the learning
+  queues or below one day in the Review queue. Same-day reviews must be enabled
+  for generated short intervals. Review fuzz and load balancing apply to
+  whole-day review intervals.
 - Day-based intervals below 2.5 days receive no fuzz. Curve's Again interval
   when answering a review card is also clamped without fuzz or load balancing.
 
@@ -330,33 +347,31 @@ is deck-specific and can be applied to all subdecks when saving. Same-day-review
 exemptions and the option that lets new cards ignore the review limit can also
 make the final count differ from a simple cap.
 
+Reviews pulled forward to reach the minimum use the review limit before new
+cards do. When the review limit also applies to new cards, a minimum equal to
+the maximum reviews can leave no new cards. Turn on **New cards ignore minimum
+reviews** in Daily Limits to gather and show new cards first; the minimum then
+only fills the review capacity left after them, and new cards do not count
+toward it. With Instant enabled, these settings and **Also honor subdeck
+minimums** appear in Daily Limits in either layout; **New cards ignore minimum
+reviews** is greyed out while the minimum is 0. Instant workload forecasts follow
+the same order.
+
 ### Can RWKV-Instant repeat a card when same-day reviews are disabled?
 
-Turning off **Allow same day review for (re)learning steps** prevents
-RWKV-Instant from showing a card already answered that scheduler day, with or
-without FSRS. This also applies when **Skip learning/relearning queues with
-FSRS/RWKV** is enabled. With the switch on, both repeat-spacing minimums must
-still be met. The former RWKV-specific same-day switch has been removed; its
-saved value no longer blocks repeats.
+Turning off **Allow same day review for (re)learning steps** blocks ordinary
+same-day repeats selected by RWKV-Instant. It also makes FSRS and RWKV-Curve
+schedule generated intervals in whole days. Configured learning and
+relearning steps still apply.
 
-**Allow same day review for (re)learning steps** defaults to on. An explicitly
-saved off choice is preserved. It also controls generated short-term
-learning/relearning intervals for FSRS-7 and RWKV-Curve.
-With empty steps, or after the final configured step, turning it off schedules
-generated intervals as review states of at least one day. Configured steps still
-apply while learning/relearning queues are enabled; **Skip learning/relearning
-queues with FSRS/RWKV** bypasses those steps as well.
-
-If you want manual steps such as `1m 10m` for learning or `10m` for relearning to
-run, leave **Skip learning/relearning queues with FSRS/RWKV** off (its default).
-Turning it on with FSRS active bypasses these delays for new, learning, review,
-and relearning cards; answers schedule Review states directly. The configured
-step lists are kept. Turning it off makes them available again, but cards already
-graduated to Review are not automatically moved back into learning. With FSRS
-disabled, SM2 still follows its configured steps regardless of this bypass.
+**Skip learning and relearning queues with FSRS/RWKV** determines where the
+steps go. Turn it on to schedule a preset `10m` step as a review due in ten
+minutes. Generated intervals under one day also use Review when same-day
+reviews are enabled. In Review, these cards follow the selected review order,
+daily review limits, and applicable Instant spacing rules.
 
 Same-day Again answers do not add another lapse or trigger leech handling,
-regardless of queue skipping or scheduler. This also covers rescheduling filtered
+across queue settings and schedulers. This also covers rescheduling filtered
 decks and **Grade Now**. A review card's first answer of a scheduler day still
 adds a lapse when answered Again; later answers that day do not, even after an
 earlier successful answer. All answers remain in review history and update the
@@ -374,18 +389,20 @@ minimums also apply to learning/relearning selection, including Learn ahead:
 flowchart TD
     A{"Scheduling path"}
 
-    A -->|FSRS-7 / RWKV-Curve| B{"Skip learning/relearning queues On?"}
-    B -->|Yes| C["Schedule directly as Review<br/>Minimum interval: 1 day"]
-    B -->|No| D{"Does a configured learning/relearning<br/>step apply to this answer?"}
+    A -->|FSRS-7 / RWKV-Curve| D{"Does a preset step<br/>apply to this answer?"}
     D -->|Yes| E["Use the configured step delay"]
     D -->|No| F{"Allow same day review for<br/>(re)learning steps On?"}
-    F -->|No| C
-    F -->|Yes| G{"Generated interval below 12 hours?"}
-    G -->|Yes| H["Use learning/relearning queue<br/>with the generated delay"]
+    F -->|No| C["Schedule as Review<br/>Minimum interval: 1 day"]
+    F -->|Yes| G{"Under the queue's short-interval cutoff?<br/>12 hours in learning, one day in Review"}
+    G -->|Yes| H["Use the generated delay"]
     G -->|No| C
 
-    E --> Q{"RWKV-Instant enabled?"}
-    H --> Q
+    E --> B{"Skip learning and<br/>relearning queues?"}
+    H --> B
+    B -->|Yes| R["Schedule a timed review"]
+    B -->|No| S["Use a learning or relearning queue"]
+    R --> Q{"RWKV-Instant enabled?"}
+    S --> Q
     Q -->|No| P
     Q -->|Yes| L
 
@@ -408,14 +425,10 @@ Learn ahead would offer it early. Waiting preserves the card's saved interval
 and learning steps. Learning cards continue to follow those intervals; Instant's
 recall threshold is not added to their selection rules.
 
-**Allow same day review for (re)learning steps** defaults to on and is the sole
-same-day repeat switch for Instant. Its saved off choice is preserved; the
-former per-preset RWKV switch is ignored. The spacing guards and other queue
-conditions must still be satisfied.
-Configured learning/relearning steps may still repeat while queues are enabled.
-Enabling **Skip learning/relearning queues with FSRS/RWKV** bypasses these
-steps; RWKV-Instant can still admit an eligible same-day repeat even when the
-card's stored review due day is in the future.
+**Allow same day review for (re)learning steps** defaults to on. RWKV-Instant
+can select ordinary same-day reviews through its recall and spacing rules,
+including cards with a future stored review day. For cards with a timed step
+in Review, the due time and spacing rules determine eligibility.
 
 ### Does RWKV override standard sibling burying?
 
@@ -499,22 +512,27 @@ runtime. The repository does not define one fixed rebuild time for all users.
 
 ### Which model does the fork use, and what does leak-free mean?
 
+The bundled model weights are not covered by the code's license: see
+[WEIGHTS-NOTICE.md](qt/aqt/rwkv_inference/WEIGHTS-NOTICE.md).
+
 Deck Options → RWKV → Advanced offers three sizes:
 
-- **Small** (the default): the show-time retrain (SM92) for RWKV-Curve (since
-  2026-11-13; the small model, leak-free, cool-down from epoch 25 (SM63) before),
-  331,511 parameters, 8.3× fewer than the big model, beside the Small Instant-Only
-  model (SM98) for RWKV-Instant. Both have the same size: about 3.5 KB of state per
-  card and note each at the default storage precision. SM92's show-time Curve
-  LogLoss on 722 held-out users is 0.300356 (SM63: 0.300414).
-- **Tiny**: the Tiny two-head model (SM106) for RWKV-Curve beside the Tiny
-  Instant-Only model (SM101) for RWKV-Instant, both with one card layer instead of
-  two: about 2.6 KB of state per card and note each at the default storage
-  precision (26% less than Small; 31% less at int8). Its Curve LogLoss is 0.11%
-  higher than Small's (0.300676) and its Instant LogLoss 0.19% higher (722
-  held-out users, % of the big model (1 leak-free epoch)'s LogLoss). The Tiny
-  two-head model (SM106) has no answer-time head, so Tiny shows no RWKV
-  answer-time estimate.
+- **Small** (the default): the show-time two-head cool-down for Small (SM118) for
+  RWKV-Curve (the 2026-11 release candidate; the show-time retrain (SM92) before),
+  331,511 parameters, 8.3× fewer than the big model, beside the longer Small
+  Instant-Only model (SM113) for RWKV-Instant. Both have the same size: about 3.9 KB
+  of state per card and note each at the default storage precision (2,545 B per
+  card, 1,315 B per note). SM118's show-time Curve LogLoss on 722 held-out users is
+  0.300016 (SM92: 0.300356).
+- **Tiny**: the six-layer Tiny two-head model (SM130) for RWKV-Curve beside the
+  six-layer Tiny Instant-Only model (SM130) for RWKV-Instant (the 2026-11 release
+  candidate), 185,057 parameters each (Small's 331,511): one card layer, one note
+  layer and shorter deck, preset and user streams, 6 layer steps instead of 13. About
+  2.6 KB of state per card and note each at the default storage precision (1,315 B
+  per card and per note, 32% less than Small). On 722 held-out users its Curve
+  LogLoss is 0.47% higher than Small's and its Instant LogLoss 0.52% (two-head) /
+  0.56% (Instant-Only) higher, within the +1% budget chosen for Tiny. Both models
+  have an answer-time head.
 - **Big**: the show-time big model (SM91s2) for RWKV-Curve, beside the
   show-time instant-only big model (SM99) for RWKV-Instant (since 2026-11-12), as
   the former Legacy choice. It is the big model (1 leak-free epoch) trained one more epoch
