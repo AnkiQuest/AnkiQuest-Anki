@@ -12,6 +12,7 @@ from __future__ import annotations
 import logging
 import re
 from collections.abc import Callable
+from copy import deepcopy
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import TYPE_CHECKING
@@ -197,8 +198,9 @@ class Transfer:
                 profile.get(SHARED_DECKS),
             )
         )
-        profile[SHARED_DECKS] = self.deck_ids
-        profile[SHARING] = self.choices
+        # Keep the exported selections independent of edits in the active profile.
+        profile[SHARED_DECKS] = self.deck_ids.copy()
+        profile[SHARING] = deepcopy(self.choices)
         self.mw.pm.save()
         self.collection_id = _collection_id(self.mw.col)
         if not self.scheduled:
@@ -248,22 +250,26 @@ class Transfer:
         if not self.scheduled and self.mw.pm.profile is self.profile:
             show_exception(parent=self.mw, exception=exc)
 
+    def _can_send(self) -> bool:
+        profile = self.profile
+        if _active is not self or self.mw.pm.profile is not profile:
+            return False
+        if self.scheduled and profile.get(AUTO_UPLOAD) is not True:
+            return False
+        return (
+            profile.get(SHARED_DECKS) == self.deck_ids
+            and profile.get(SHARING) == self.choices
+        )
+
     def _exported(self) -> None:
         self.exporting = False
-        profile = self.profile
-        if (
-            _active is not self
-            or self.mw.pm.profile is not profile
-            or profile.get(SHARED_DECKS) != self.deck_ids
-            or profile.get(SHARING) != self.choices
-            or (self.scheduled and profile.get(AUTO_UPLOAD) is not True)
-        ):
+        if not self._can_send():
             self._close()
             return
         self.needs_consent = (
             self.scheduled
             and self.path.stat().st_size > MAX_DIRECT_BYTES
-            and not profile.get(RELAY_CONSENT)
+            and not self.profile.get(RELAY_CONSENT)
         )
         if self.needs_consent:
             # Asked once, so this one dialog may interrupt a background upload.
@@ -272,7 +278,8 @@ class Transfer:
                 tr.qt_misc_campaign_large_monthly_consent(),
                 tr.qt_misc_campaign_upload(),
             ).ask()
-            if not consent or _active is not self:
+            # Profile actions can run while the confirmation dialog is open.
+            if not consent or not self._can_send():
                 self._close()
                 return
         self.upload = _upload(self.path, self.collection_id)
