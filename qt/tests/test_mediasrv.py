@@ -35,6 +35,24 @@ from aqt.mediasrv import (
 from aqt.webview import AnkiWebView
 
 
+def test_session_preview_forwards_the_selected_deck_to_the_backend() -> None:
+    from anki.deck_config_pb2 import PreviewStudySessionRequest, StudySessionPreview
+
+    request = PreviewStudySessionRequest()
+    request.options.target_deck_id = 7
+    response = StudySessionPreview(total=4).SerializeToString()
+    with (
+        mock.patch("aqt.mw") as mw,
+        mediasrv.app.test_request_context(
+            method="POST", data=request.SerializeToString()
+        ),
+    ):
+        preview = mw.col._backend.preview_study_session_raw
+        preview.return_value = response
+        assert mediasrv.post_handlers["previewStudySession"]() == response
+        preview.assert_called_once_with(request.SerializeToString())
+
+
 class TestEnsureSafePath:
     def setup_method(self) -> None:
         self.tmpdir = tempfile.mkdtemp()
