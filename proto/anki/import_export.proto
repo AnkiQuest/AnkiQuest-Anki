@@ -22,8 +22,7 @@ service ImportExportService {
   rpc ExportCardCsv(ExportCardCsvRequest) returns (generic.UInt32);
   rpc ImportJsonFile(generic.String) returns (ImportResponse);
   rpc ImportJsonString(generic.String) returns (ImportResponse);
-  rpc ExportCampaignPackage(ExportCampaignPackageRequest)
-      returns (generic.Empty);
+  rpc ExportCampaignPackage(ExportCampaignPackageRequest) returns (generic.Empty);
   rpc GetCampaignReviewCounts(generic.Empty) returns (CampaignReviewCounts);
 }
 

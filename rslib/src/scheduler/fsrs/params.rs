@@ -858,12 +858,13 @@ fn existing_cards_for_dynamic_desired_retention(
                 return Ok(None);
             };
             card.desired_retention = Some(input.desired_retention);
-            Ok(Card::convert_with_options(
+            Ok(Card::convert(
                 card,
                 input.days_elapsed,
                 memory_state,
                 input.desired_retention,
-                &shared_params,
+                shared_params.clone(),
+                &fsrs,
             ))
         })
         .collect::<Result<Vec<_>>>()?
@@ -2718,9 +2719,9 @@ pub(crate) mod tests {
                 .map(|row| (row.revlog_id.0, row.prediction))
                 .collect_vec();
             expected.sort_by_key(|row| row.0);
-            let actual = bytes
-                .as_chunks::<12>()
-                .0
+            let (chunks, remainder) = bytes.as_chunks::<12>();
+            assert!(remainder.is_empty());
+            let actual = chunks
                 .iter()
                 .map(|chunk| {
                     (
