@@ -240,54 +240,69 @@ def test_campaign_invitation_and_media_free_export(tmp_path, monkeypatch, choice
         mw.close()
 
 
-@pytest.mark.parametrize("chunked", [True, False])
-@pytest.mark.parametrize("valid_receipt", [True, False])
-def test_one_time_upload_from_invitation(tmp_path, monkeypatch, valid_receipt, chunked):
+@pytest.fixture
+def upload_receiver(chunked, valid_receipt):
     import json
     from http.server import BaseHTTPRequestHandler, HTTPServer
     from threading import Thread
 
-    from aqt import donation_upload
-
-    monkeypatch.setenv("QT_QPA_PLATFORM", "offscreen")
-    app = QApplication.instance() or QApplication(["anki-upload-test"])
-    synced_id = "f8098c7e-e2cd-461d-a57f-a9155a404e4d"
     broker_ids = []
     uploaded = []
 
     class Handler(BaseHTTPRequestHandler):
         def do_POST(self):
             body = self.rfile.read(int(self.headers.get("Content-Length", 0)))
-            if self.path in ("/v1/upload-link", "/v1/upload-session"):
-                broker_ids.append(self.headers.get("X-Collection-ID"))
             if self.path == "/v1/upload-link":
+                broker_ids.append(self.headers.get("X-Collection-ID"))
                 response = {"link": origin + "/collection"}
             elif self.path == "/v1/upload-session":
+                broker_ids.append(self.headers.get("X-Collection-ID"))
                 assert int(self.headers["X-Upload-Size"]) == len(b"synthetic archive")
                 response = {"offset": 0, "session": "cursor-0", "chunk_size": 8}
             else:
-                uploaded.append((self.path, self.headers["Content-Type"], body))
-                offset = sum(len(chunk[2]) for chunk in uploaded)
-                if chunked:
-                    assert (
-                        self.headers["Authorization"]
-                        == f"Bearer cursor-{offset - len(body)}"
-                    )
-                if chunked and offset < len(b"synthetic archive"):
-                    response = {
-                        "offset": offset,
-                        "session": f"cursor-{offset}",
-                        "chunk_size": 8,
-                    }
-                else:
-                    response = {"content-hash": "ab" * 32} if valid_receipt else {}
+                response = self.receive(body)
             self.send_response(200)
             self.end_headers()
             self.wfile.write(json.dumps(response).encode())
 
-    server = HTTPServer(("127.0.0.1", 0), Handler)
-    Thread(target=server.serve_forever, daemon=True).start()
-    origin = f"http://127.0.0.1:{server.server_port}"
+        def receive(self, body):
+            uploaded.append((self.path, self.headers["Content-Type"], body))
+            offset = sum(len(chunk[2]) for chunk in uploaded)
+            if chunked:
+                assert (
+                    self.headers["Authorization"]
+                    == f"Bearer cursor-{offset - len(body)}"
+                )
+                if offset < len(b"synthetic archive"):
+                    return {
+                        "offset": offset,
+                        "session": f"cursor-{offset}",
+                        "chunk_size": 8,
+                    }
+            return {"content-hash": "ab" * 32} if valid_receipt else {}
+
+    with HTTPServer(("127.0.0.1", 0), Handler) as server:
+        origin = f"http://127.0.0.1:{server.server_port}"
+        worker = Thread(target=server.serve_forever, daemon=True)
+        worker.start()
+        try:
+            yield origin, broker_ids, uploaded
+        finally:
+            server.shutdown()
+            worker.join()
+
+
+@pytest.mark.parametrize("chunked", [True, False])
+@pytest.mark.parametrize("valid_receipt", [True, False])
+def test_one_time_upload_from_invitation(
+    tmp_path, monkeypatch, valid_receipt, chunked, upload_receiver
+):
+    from aqt import donation_upload
+
+    monkeypatch.setenv("QT_QPA_PLATFORM", "offscreen")
+    app = QApplication.instance() or QApplication(["anki-upload-test"])
+    synced_id = "f8098c7e-e2cd-461d-a57f-a9155a404e4d"
+    origin, broker_ids, uploaded = upload_receiver
     progress = []
     show_progress = transfer.TransferDialog.show_progress
 
@@ -359,8 +374,6 @@ def test_one_time_upload_from_invitation(tmp_path, monkeypatch, valid_receipt, c
         notify.assert_called_once_with(message, parent=mw)
     finally:
         col.close()
-        server.shutdown()
-        server.server_close()
         mw.close()
         app.processEvents()
 
@@ -986,6 +999,28 @@ def test_scheduled_upload_runs_without_a_dialog(scheduled):
     assert scheduled.profile[transfer.LAST_REVIEW] == scheduled.col.db.scalar(
         "select max(id) from revlog"
     )
+
+
+@pytest.mark.parametrize("changed", ["monthly", "decks", "fields"])
+def test_changed_consent_cancels_prepared_archive(scheduled, monkeypatch, changed):
+    monkeypatch.setattr(transfer, "MAX_DIRECT_BYTES", 1)
+
+    def change_sharing(dialog):
+        if changed == "monthly":
+            scheduled.profile.pop(campaign.AUTO_UPLOAD)
+        elif changed == "decks":
+            scheduled.profile[transfer.SHARED_DECKS].clear()
+        else:
+            scheduled.profile[transfer.SHARING].clear()
+        return True
+
+    monkeypatch.setattr(transfer.CampaignDialog, "ask", change_sharing)
+    campaign.check_campaign(scheduled.mw)
+
+    (export,) = scheduled.exports
+    assert not scheduled.uploads
+    assert not export[0].exists()
+    assert not transfer.busy()
 
 
 def test_scheduled_failures_are_reported_on_the_third_in_a_row(scheduled):

@@ -6,6 +6,7 @@ from __future__ import annotations
 import re
 from concurrent.futures import Future
 from dataclasses import dataclass
+from functools import partial
 from html import escape
 from html.parser import HTMLParser
 from typing import TYPE_CHECKING
@@ -45,9 +46,13 @@ class DropboxRequestParser(HTMLParser):
     url: str | None = None
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
-        if tag == "a" and (url := dict(attrs).get("href")):
-            if re.fullmatch(r"https://www\.dropbox\.com/request/[A-Za-z0-9]+/?", url):
-                self.url = url
+        if tag != "a":
+            return
+        url = dict(attrs).get("href")
+        if url and re.fullmatch(
+            r"https://www\.dropbox\.com/request/[A-Za-z0-9]+/?", url
+        ):
+            self.url = url
 
 
 @dataclass(frozen=True)
@@ -110,6 +115,25 @@ def setup_support_menu(mw: AnkiQt) -> None:
     qconnect(menu.actionStopMonthlyUploads.triggered, stop_monthly)
 
 
+def _offer_campaign(
+    mw: AnkiQt, campaign: Campaign, profile: dict, due: int | None, *, manual: bool
+) -> None:
+    # The profile or its reminder can change while the network request is pending.
+    if mw.pm.profile is not profile or profile.get(REMINDER, 0) != due:
+        return
+    if not mw.isEnabled() or mw._unload_profile_and_exit_pending:
+        return
+    if not manual and mw.state != "deckBrowser":
+        return
+
+    if not manual and profile.get(AUTO_UPLOAD) is True:
+        from aqt import donation_transfer
+
+        donation_transfer.prepare(mw, automatic=True, scheduled=True)
+    else:
+        _invite(mw, campaign)
+
+
 def check_campaign(
     mw: AnkiQt, *, profile_ready: Future[None] | None = None, manual: bool = False
 ) -> None:
@@ -133,20 +157,7 @@ def check_campaign(
                 show_info(tr.qt_misc_campaign_unavailable(), parent=mw)
             return
 
-        def prompt() -> None:
-            if (
-                mw.pm.profile is profile
-                and (manual or mw.state == "deckBrowser")
-                and mw.isEnabled()
-                and not mw._unload_profile_and_exit_pending
-            ):
-                if profile.get(REMINDER, 0) != due:
-                    return
-                if not manual and profile.get(AUTO_UPLOAD) is True:
-                    donation_transfer.prepare(mw, automatic=True, scheduled=True)
-                else:
-                    _invite(mw, campaign)
-
+        prompt = partial(_offer_campaign, mw, campaign, profile, due, manual=manual)
         if profile_ready is None:
             mw.progress.single_shot(0, prompt)
         else:
