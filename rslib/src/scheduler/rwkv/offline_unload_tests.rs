@@ -27,7 +27,7 @@ fn building_for(col: &Collection) -> bool {
         .lock()
         .unwrap()
         .as_ref()
-        .is_some_and(|(path, _)| *path == col.col_path)
+        .is_some_and(|(path, _, _)| *path == col.col_path)
 }
 
 #[test]
@@ -63,7 +63,7 @@ fn unload_detaches_a_build_under_way() -> Result<()> {
     let handle = std::thread::spawn(|| -> Result<Box<RwkvOfflineRuntime>> {
         invalid_input!("never installed")
     });
-    *BUILDING.lock().unwrap() = Some((col.col_path.clone(), handle));
+    *BUILDING.lock().unwrap() = Some((col.col_path.clone(), false, handle));
 
     SchedulerService::rwkv_unload_offline(&mut col)?;
 
