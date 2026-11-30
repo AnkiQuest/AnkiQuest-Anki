@@ -1,4 +1,4 @@
-# Copyright: Ankitects Pty Ltd and contributors
+# Copyright: Anki Software, LLC and contributors
 # License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
 
 from __future__ import annotations
@@ -29,7 +29,7 @@ import anki.collection  # Initialize collection before the cards/decks import cy
 from anki import cards_pb2, collection_pb2, deck_config_pb2, scheduler_pb2
 from anki.decks import DeckId, FilteredDeckConfig
 from anki.scheduler.v3 import SchedulingState, SchedulingStates
-from aqt import rwkv_scheduler
+from aqt import rwkv_answer_time, rwkv_scheduler
 from aqt.rwkv_scheduler import (
     RwkvBackendCacheSnapshot,
     RwkvIntervalOverride,
@@ -153,6 +153,7 @@ def reset_rwkv_reviewer_backend() -> Iterator[None]:
     rwkv_scheduler._reviewer_backend_assignment_generation = 0
     rwkv_scheduler._reviewer_backend_warmup_generations.clear()
     rwkv_scheduler._reviewer_backend_warmup_pending_generations.clear()
+    rwkv_scheduler._reviewer_backend_temporary_operation_keys.clear()
     rwkv_scheduler._reviewer_backend_cold_fallback_generations.clear()
     rwkv_scheduler._rwkv_memorised_history_identity_cache.clear()
     rwkv_scheduler._resolved_preset_id_cache.clear()
@@ -274,12 +275,13 @@ def test_rwkv_queue_refresh_due_uses_nested_refresh_interval() -> None:
         (7, None, None, False),
         (7, None, True, False),
         (7, None, False, True),
-        (8, None, False, False),
+        (11, None, False, True),  # Descending retrievability
+        (8, None, False, True),  # Random
         (8, 7, True, False),
         (8, 7, False, True),
     ],
 )
-def test_retrievability_order_refreshes_before_next_card(
+def test_precompute_setting_controls_refresh_before_next_card(
     review_order: int,
     new_gather_priority: int | None,
     precompute: bool | None,
@@ -6563,6 +6565,77 @@ def test_rwkv_deck_inputs_apply_dynamic_targets_while_preserving_card_data(
     assert result.dynamic_desired_retentions_resolved
 
 
+@pytest.mark.parametrize("cache_limit", [1, 3])
+def test_exact_queue_refresh_observes_current_time_targets_and_card_changes(
+    monkeypatch: pytest.MonkeyPatch,
+    cache_limit: int,
+) -> None:
+    response = scheduler_pb2.RwkvReviewInputRowsForCardsResponse()
+    response.rows.add(
+        card_id=1,
+        current_normal_state_kind="new",
+        current_elapsed_since_secs=10,
+        current_elapsed_seconds=86_395,
+        current_elapsed_days=0,
+    )
+    response.rows.add(card_id=2, note_id=20, current_elapsed_seconds=17)
+    response.rows.add(card_id=3)
+    backend = SimpleNamespace(
+        rwkv_review_input_rows_for_deck_review_queue=lambda **_: response
+    )
+    reviewer = SimpleNamespace(
+        mw=SimpleNamespace(col=SimpleNamespace(_backend=backend))
+    )
+    now = 86_405
+    targets = {1: 0.9}
+    monkeypatch.setattr(
+        rwkv_scheduler, "_RWKV_EXACT_QUEUE_INPUT_CACHE_LIMIT", cache_limit
+    )
+    monkeypatch.setattr(rwkv_scheduler.time, "time", lambda: now)
+    monkeypatch.setattr(
+        rwkv_scheduler,
+        "_dynamic_desired_retention_targets_for_current_retentions",
+        lambda *_: targets,
+    )
+
+    def refresh() -> dict[int, RwkvReviewInput]:
+        result = rwkv_scheduler._rwkv_review_input_batches_for_deck_review_queue(
+            reviewer=reviewer,
+            deck_id=1,
+            batch_size_override=512,
+            include_new_cards=True,
+            use_cache=False,
+        )
+        assert result is not None
+        return dict(result.inputs_by_batch_size[512])
+
+    first = refresh()
+    assert first[1].current_elapsed_days == 0
+    assert first[1].current_elapsed_seconds == 86_395
+    assert first[2].current_elapsed_seconds == 17
+    assert first[3].current_elapsed_seconds is None
+
+    now += 12
+    aged = refresh()
+    assert aged[1] == replace(
+        first[1], current_elapsed_seconds=86_407, current_elapsed_days=1
+    )
+    assert aged[2] == first[2]
+
+    targets[1] = 0.85
+    response.rows[1].note_id = 21
+    response.rows[1].enforce_grade_order = False
+    response.rows[1].ClearField("current_elapsed_seconds")
+    del response.rows[2]
+    response.rows.add(card_id=4)
+    edited = refresh()
+    assert list(edited) == [1, 2, 4]
+    assert edited[1] == replace(aged[1], target_retentions=(0.85,) * 4)
+    assert edited[2].identity.note_id == 21
+    assert edited[2].current_elapsed_seconds is None
+    assert edited[2].enforce_grade_order is False
+
+
 def test_rwkv_input_batch_applies_dynamic_desired_retention_provider(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -6815,6 +6888,94 @@ def test_rwkv_review_input_uses_exact_elapsed_for_filtered_cards(
     assert review_input.current_elapsed_seconds == 30
 
 
+@pytest.mark.parametrize(
+    ("last_review_age", "state_elapsed_secs", "expected_days"),
+    [
+        # Same-day step: the state's elapsed time is rebuilt from the due time
+        # and differs from the real time since the previous answer.
+        (30, 600, 0),
+        # Day-learning card shown on the next day, just after the rollover: the
+        # state holds whole days times 86,400 seconds, the real interval is
+        # about an hour.
+        (4_000, 86_400, 1),
+        # Real interval of 2 days and 5 seconds against 3 whole days.
+        (2 * 86_400 + 5, 3 * 86_400, 2),
+    ],
+)
+def test_rwkv_review_input_uses_exact_elapsed_for_learning_cards(
+    monkeypatch: pytest.MonkeyPatch,
+    last_review_age: int,
+    state_elapsed_secs: int,
+    expected_days: int,
+) -> None:
+    now = 42 * 86_400 + 100
+    monkeypatch.setattr(rwkv_scheduler.time, "time", lambda: float(now))
+    reviewer = _rwkv_reviewer()
+    reviewer._v3.states.current.Clear()
+    reviewer._v3.states.current.normal.learning.elapsed_secs = state_elapsed_secs
+    card = _rwkv_card(
+        card_id=1,
+        note_id=10,
+        duration_millis=1234,
+        last_review_time=now - last_review_age,
+    )
+    card.type = 1
+    card.queue = 3
+
+    for ease in (None, 3):
+        review_input = rwkv_review_input(
+            reviewer=reviewer,
+            card=card,
+            identity=RwkvReviewIdentity(
+                card_id=1, note_id=10, deck_id=100, preset_id=1000
+            ),
+            ease=ease,
+        )
+
+        assert review_input.card_type == int(RwkvReviewState.LEARNING)
+        assert review_input.current_state_kind == "normal"
+        assert review_input.current_normal_state_kind == "learning"
+        assert review_input.current_elapsed_days == expected_days
+        assert review_input.current_elapsed_seconds == last_review_age
+
+
+def test_rwkv_review_input_learning_elapsed_falls_back_to_latest_eligible_review() -> (
+    None
+):
+    now = 42 * 86_400 + 100
+    previous_review_time = 40 * 86_400 + 50
+
+    class DB:
+        def first(
+            self, sql: str, card_id: int, reset_card_id: int
+        ) -> tuple[int, int, int]:
+            assert "from revlog" in sql
+            return previous_review_time * 1000, 3, 0
+
+    reviewer = _rwkv_reviewer()
+    reviewer.mw.col.db = DB()
+    reviewer._v3.states.current.Clear()
+    reviewer._v3.states.current.normal.learning.elapsed_secs = 5 * 86_400
+    card = _rwkv_card(card_id=1, note_id=10, duration_millis=1234)
+    card.type = 1
+    card.queue = 3
+
+    with pytest.MonkeyPatch.context() as monkeypatch:
+        monkeypatch.setattr(rwkv_scheduler.time, "time", lambda: float(now))
+        review_input = rwkv_review_input(
+            reviewer=reviewer,
+            card=card,
+            identity=RwkvReviewIdentity(
+                card_id=1, note_id=10, deck_id=100, preset_id=1000
+            ),
+            ease=None,
+        )
+
+    assert review_input.card_type == int(RwkvReviewState.LEARNING)
+    assert review_input.current_elapsed_days == 2
+    assert review_input.current_elapsed_seconds == 2 * 86_400 + 50
+
+
 def test_rwkv_review_input_falls_back_to_latest_eligible_review_time(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -6969,6 +7130,43 @@ def test_rwkv_stats_graph_review_input_uses_exact_elapsed_seconds(
 
     assert review_input is not None
     assert review_input.current_elapsed_seconds == 30
+
+
+def test_rwkv_stats_graph_learning_input_uses_calendar_elapsed_days(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    now = 42 * 86_400 + 100
+    monkeypatch.setattr(rwkv_scheduler.time, "time", lambda: float(now))
+    card = rwkv_scheduler.RwkvStatsGraphCard(
+        id=1,
+        nid=10,
+        did=100,
+        odid=0,
+        type=1,
+        queue=3,
+        due=50,
+        odue=0,
+        ivl=0,
+        factor=0,
+        reps=1,
+        lapses=0,
+        last_review_time=now - 4_000,
+    )
+
+    review_input = rwkv_scheduler._rwkv_review_input_for_stats_graph_card(
+        card=card,
+        deck_config={"id": 1000, "rwkvReviewEnabled": True},
+        timing=SimpleNamespace(
+            now=now,
+            days_elapsed=42,
+            next_day_at=43 * 86_400,
+        ),
+    )
+
+    assert review_input is not None
+    assert review_input.current_normal_state_kind == "learning"
+    assert review_input.current_elapsed_days == 1
+    assert review_input.current_elapsed_seconds == 4_000
 
 
 def test_rwkv_stats_graph_review_input_uses_card_creation_elapsed_by_default() -> None:
@@ -10626,7 +10824,16 @@ def test_reviewer_rwkv_cache_rebuilds_when_replay_semantics_change(
     assert rebuilt_runtime.answered_inputs[0].current_elapsed_seconds == -1
 
 
-@pytest.mark.parametrize("next_mode", ["f32", "cards_int4_notes_int8"])
+@pytest.mark.parametrize(
+    "next_mode",
+    [
+        "f32",
+        "cards_int4_notes_int8",
+        "compact_cards_int8",
+        "compact_lowrank_int8",
+        "compact_lowrank",
+    ],
+)
 def test_reviewer_rwkv_precision_change_replays_history_instead_of_upcasting(
     monkeypatch, tmp_path, next_mode
 ) -> None:
@@ -12514,7 +12721,7 @@ def test_template_edit_then_answer_restores_rwkv_once(
         model = Path(__file__).parents[1] / "aqt/rwkv_inference/sm72e25/weights.f32.bin"
         backend = EmbeddedRwkvReviewerBackend(
             model_path=model,
-            state_precision="cards_int4_notes_int8",
+            state_precision="compact_cards_int8",
             model="sm72e25",
         )
         set_reviewer_backend(backend)
@@ -12546,7 +12753,7 @@ def test_template_edit_then_answer_restores_rwkv_once(
         after_answer = backend.cache_snapshot()
         rebuilt = EmbeddedRwkvReviewerBackend(
             model_path=model,
-            state_precision="cards_int4_notes_int8",
+            state_precision="compact_cards_int8",
             model="sm72e25",
         )
         set_reviewer_backend(rebuilt)
@@ -13797,6 +14004,124 @@ def test_rwkv_state_cache_recovery_refreshes_review_only_when_requested(
 
     assert builds == (["preset change"] if allow_during_review else [])
     assert refreshed == ([True] if allow_during_review else [])
+
+
+def _held_state_recovery_harness(
+    monkeypatch: pytest.MonkeyPatch,
+) -> SimpleNamespace:
+    backend = SimpleNamespace()
+    set_reviewer_backend(cast(Any, backend))
+    harness = SimpleNamespace(
+        backend=backend, timers=[], builds=[], refreshes=[], mw=None, key=None
+    )
+    harness.mw = SimpleNamespace(
+        state="overview",
+        col=SimpleNamespace(db=object()),
+        progress=SimpleNamespace(
+            single_shot=lambda _delay, callback: harness.timers.append(callback)
+        ),
+        onRefreshTimer=lambda: harness.refreshes.append(True),
+    )
+    harness.reviewer = SimpleNamespace(mw=harness.mw)
+    harness.key = rwkv_scheduler._reviewer_backend_warmup_key(harness.reviewer)
+    rwkv_scheduler._reviewer_backend_warmup_states[harness.key] = (
+        _rwkv_resident_identity()
+    )
+    monkeypatch.setattr(
+        rwkv_scheduler,
+        "_rwkv_collection_config_state",
+        lambda _reviewer: SimpleNamespace(review_enabled=True),
+    )
+    monkeypatch.setattr(
+        rwkv_scheduler, "configure_reviewer_backend_from_environment", lambda: True
+    )
+    monkeypatch.setattr(
+        rwkv_scheduler,
+        "build_rwkv_state_cache_with_progress",
+        lambda _mw, **kwargs: harness.builds.append(kwargs["recovery_reason"]),
+    )
+    return harness
+
+
+def _held_state_operation(
+    harness: SimpleNamespace, *, restore_fails: bool = False
+) -> Any:
+    def restore(_snapshot: object) -> None:
+        if restore_fails:
+            raise RuntimeError("restore failed")
+
+    return rwkv_scheduler._temporary_reviewer_backend_operation(
+        harness.reviewer,
+        cast(Any, harness.backend),
+        cache_snapshot=lambda: "snapshot",
+        restore_cache_snapshot=restore,
+    )
+
+
+@pytest.mark.parametrize("outcome", ["restored", "invalidated", "restore failed"])
+def test_rwkv_state_recovery_is_deferred_while_temporary_operation_holds_state(
+    monkeypatch: pytest.MonkeyPatch, outcome: str
+) -> None:
+    harness = _held_state_recovery_harness(monkeypatch)
+    mw = harness.mw
+
+    def run_operation() -> None:
+        with _held_state_operation(
+            harness, restore_fails=outcome == "restore failed"
+        ) as operation:
+            assert operation is not None
+            assert not rwkv_scheduler._rwkv_resident_state_ready(mw)
+            assert not rwkv_scheduler.request_rwkv_state_cache_recovery(
+                mw, reason="overview"
+            )
+            assert not rwkv_scheduler.request_rwkv_state_cache_recovery(
+                mw, reason="deck or preset change", allow_during_review=True
+            )
+            assert harness.timers == []
+            assert mw._rwkv_state_cache_recovery_deferred == (
+                "deck or preset change",
+                True,
+            )
+            if outcome == "invalidated":
+                rwkv_scheduler._reviewer_backend_warmup_generations[harness.key] = 1
+
+    if outcome == "restore failed":
+        with pytest.raises(RuntimeError, match="restore failed"):
+            run_operation()
+    else:
+        run_operation()
+
+    assert rwkv_scheduler._reviewer_backend_temporary_operation_keys == set()
+    assert mw._rwkv_state_cache_recovery_deferred is None
+    assert len(harness.timers) == 1
+    harness.timers.pop()()
+
+    if outcome == "restored":
+        assert harness.builds == []
+        assert harness.refreshes == [True]
+    else:
+        assert harness.builds == ["deck or preset change"]
+
+
+def test_scheduled_rwkv_state_recovery_is_deferred_when_operation_starts_first(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    harness = _held_state_recovery_harness(monkeypatch)
+    rwkv_scheduler._reviewer_backend_warmup_states.pop(harness.key)
+    assert rwkv_scheduler.request_rwkv_state_cache_recovery(
+        harness.mw, reason="overview"
+    )
+    scheduled_start = harness.timers.pop()
+
+    with _held_state_operation(harness) as operation:
+        assert operation is not None
+        scheduled_start()
+        assert harness.builds == []
+        assert harness.mw._rwkv_state_cache_recovery_deferred == ("overview", False)
+
+    # Nothing was resident before the operation, so the re-run must recover.
+    harness.timers.pop()()
+    assert harness.builds == ["overview"]
 
 
 def test_rwkv_state_cache_recovery_does_not_run_in_another_collection(
@@ -15965,6 +16290,7 @@ def test_deck_browser_counts_wait_for_startup_cache_load(
     updates: list[tuple[int, object | None]] = []
     completed: list[bool] = []
     refreshes: list[str] = []
+    timers: list[Callable[[], None]] = []
     prewarm_calls: list[int] = []
 
     class Taskman:
@@ -15991,13 +16317,19 @@ def test_deck_browser_counts_wait_for_startup_cache_load(
             uses_collection: bool,
         ) -> None:
             future: Future[object] = Future()
-            future.set_result(task())
+            try:
+                future.set_result(task())
+            except Exception as exc:
+                future.set_exception(exc)
             on_done(future)
 
     taskman = Taskman()
     mw = SimpleNamespace(
         taskman=taskman,
         state="deckBrowser",
+        progress=SimpleNamespace(
+            single_shot=lambda delay, callback: timers.append(callback)
+        ),
         onRefreshTimer=lambda: refreshes.append("refresh"),
     )
     monkeypatch.setattr(
@@ -16008,7 +16340,7 @@ def test_deck_browser_counts_wait_for_startup_cache_load(
     monkeypatch.setattr(
         rwkv_scheduler,
         "_rwkv_score_prewarm_work_for_deck",
-        lambda _reviewer, *, deck_id, reason: prewarm_calls.append(deck_id),
+        lambda _reviewer, *, deck_id, **kwargs: prewarm_calls.append(deck_id),
     )
 
     rwkv_scheduler.load_rwkv_state_cache_with_progress(mw)
@@ -16022,7 +16354,8 @@ def test_deck_browser_counts_wait_for_startup_cache_load(
         on_done=completed.append,
     )
     assert updates == []
-    assert completed == [False]
+    assert completed == []
+    assert len(timers) == 1
     assert prewarm_calls == []
 
     assert taskman.progress_task is not None
@@ -16033,6 +16366,9 @@ def test_deck_browser_counts_wait_for_startup_cache_load(
 
     assert rwkv_scheduler.rwkv_state_cache_loading(mw) is False
     assert refreshes == ["refresh"]
+    timers.pop()()
+    assert prewarm_calls == [10]
+    assert completed == [True]
 
 
 def test_startup_load_skips_full_cache_preflight(monkeypatch) -> None:
@@ -18077,6 +18413,72 @@ def test_rwkv_candidate_refresh_relative_overdueness_uses_dynamic_dr() -> None:
     ) == [1]
 
 
+def test_ascending_refresh_keeps_leaders_and_checks_beyond_the_stale_window() -> None:
+    # Equal scores follow the scheduler's card-ID tie break.
+    scores = dict.fromkeys(range(30, 0, -1), 0.8)
+    config = {"reviewOrder": 7, "rwkvReviewRefreshInterval": 3}
+    reviewer = SimpleNamespace(_answeredIds=[25, 24, 23], card=SimpleNamespace(id=30))
+    assert rwkv_scheduler._rwkv_reviewer_refresh_card_ids(
+        reviewer, config, scores, None, limit=8
+    ) == [1, 2, 3, 4, 5, 6, 9, 10, 30]
+    # The final block overlaps its predecessor when fewer than eight blocks fit.
+    assert rwkv_scheduler._rwkv_review_candidate_refresh_card_ids(
+        config, dict.fromkeys(range(1, 12), 0.8), None, limit=8, refresh_round=2
+    ) == [1, 2, 3, 4, 5, 6, 10, 11]
+    assert rwkv_scheduler._rwkv_review_candidate_refresh_card_ids(
+        config, scores, None, limit=8, refresh_round=8
+    ) == list(range(1, 9))
+
+
+@pytest.mark.parametrize("candidate_refresh", [False, True])
+def test_busy_queue_refresh_preserves_installed_scores(candidate_refresh: bool) -> None:
+    backend = SimpleNamespace(predict_review=MagicMock())
+    rpc = _RwkvQueueScoreRpc()
+    reviewer = _rwkv_queue_reviewer(
+        rpc=rpc,
+        review_order=7,
+        batch_size=64,
+        card_count=65,
+        rwkv_candidate_refresh_enabled=candidate_refresh,
+    )
+    scores = [(card_id, 0.7) for card_id in range(1, 66)]
+    targets = {card_id: 0.8 for card_id, _ in scores}
+    previous = set_reviewer_backend(backend)
+    acquired = threading.Event()
+    release = threading.Event()
+
+    def hold_execution_lock() -> None:
+        with rwkv_scheduler._reviewer_backend_execution_lock:
+            acquired.set()
+            release.wait(timeout=5)
+
+    worker = threading.Thread(target=hold_execution_lock)
+    try:
+        assert rwkv_scheduler._set_rwkv_review_queue_scores(
+            reviewer, 100, scores, target_retentions_by_card_id=targets
+        )
+        rpc.calls.clear()
+        worker.start()
+        assert acquired.wait(timeout=5)
+
+        settled = rwkv_scheduler.prepare_current_deck_review_queue_scores(reviewer.mw)
+
+        assert rpc.calls == []
+        assert rwkv_scheduler._rwkv_review_queue_score_map_for_deck(
+            reviewer, 100
+        ) == dict(scores)
+        assert (
+            rwkv_scheduler._rwkv_review_queue_target_map_for_deck(reviewer, 100)
+            == targets
+        )
+        assert settled is False
+    finally:
+        release.set()
+        if worker.ident is not None:
+            worker.join(timeout=5)
+        set_reviewer_backend(previous)
+
+
 def test_prepare_reviewer_queue_order_skips_when_instant_order_disabled() -> None:
     class Backend:
         def predict_review(
@@ -19451,13 +19853,14 @@ def test_deck_browser_counts_score_off_collection_and_update_incrementally(
         *,
         deck_id: int,
         reason: str,
+        raise_on_busy: bool,
     ) -> SimpleNamespace | None:
         events.append(("prepare", deck_id))
         if deck_id == 20:
             return None
         return SimpleNamespace(deck_id=deck_id, context=context)
 
-    def score(work: SimpleNamespace) -> SimpleNamespace:
+    def score(work: SimpleNamespace, *, raise_on_busy: bool) -> SimpleNamespace:
         events.append(("score", work.deck_id))
         return SimpleNamespace(
             deck_id=work.deck_id,
@@ -19501,6 +19904,9 @@ def test_deck_browser_counts_score_off_collection_and_update_incrementally(
             on_done(future)
 
     monkeypatch.setattr(rwkv_scheduler, "_rwkv_score_prewarm_work_for_deck", prepare)
+    monkeypatch.setattr(
+        rwkv_scheduler, "_rwkv_score_prewarm_applies", lambda reviewer, deck_id: False
+    )
     monkeypatch.setattr(rwkv_scheduler, "score_reviewer_queue_order_async_work", score)
     monkeypatch.setattr(rwkv_scheduler, "_set_rwkv_deck_count_scores", install)
     monkeypatch.setattr(rwkv_scheduler, "_reviewer_backend_state_generation", lambda: 0)
@@ -19535,6 +19941,184 @@ def test_deck_browser_counts_score_off_collection_and_update_incrementally(
     assert updates == [(10, 1), (20, None), (30, 2)]
 
 
+def _run_deck_browser_counts(
+    monkeypatch: pytest.MonkeyPatch,
+    deck_ids: list[int],
+    *,
+    install_results: Mapping[int, Sequence[bool]],
+    failing_decks: Sequence[int] = (),
+    not_applicable: Sequence[int] = (),
+    unprepared: Sequence[int] = (),
+    busy_stage: str = "",
+    leave_before_retry: bool = False,
+) -> tuple[list[tuple[int, bool]], list[tuple[int, str]], list[int]]:
+    """Run the incremental count flow synchronously with scripted outcomes."""
+
+    updates: list[tuple[int, bool]] = []
+    unavailable: list[tuple[int, str]] = []
+    prepared: list[int] = []
+    install_attempts: dict[int, int] = {}
+    context = SimpleNamespace(
+        dynamic_desired_retention_generation=0,
+        study_queue_generation=0,
+    )
+
+    timers: list[Callable[[], None]] = []
+    active = True
+
+    def simulate_contention(stage: str) -> None:
+        if stage == busy_stage and len(prepared) <= 3:
+            raise rwkv_scheduler._ReviewerBackendPredictionBusy
+
+    def prepare(reviewer: object, *, deck_id: int, **_kwargs: object) -> object | None:
+        prepared.append(deck_id)
+        simulate_contention("prepare")
+        if deck_id in not_applicable or deck_id in unprepared:
+            return None
+        return SimpleNamespace(deck_id=deck_id, context=context)
+
+    def score(work: SimpleNamespace, **_kwargs: object) -> SimpleNamespace:
+        simulate_contention("score")
+        if work.deck_id in failing_decks:
+            raise RuntimeError("scoring failed")
+        return SimpleNamespace(
+            deck_id=work.deck_id,
+            context=work.context,
+            state_generation=0,
+            scores=((work.deck_id, 0.5),),
+            target_retentions_by_card_id={},
+        )
+
+    def install(
+        reviewer: object, deck_id: int, *_args: object, **_kwargs: object
+    ) -> bool:
+        simulate_contention("install")
+        attempt = install_attempts.get(deck_id, 0)
+        install_attempts[deck_id] = attempt + 1
+        return install_results[deck_id][attempt]
+
+    class Taskman:
+        def run_in_background(
+            self,
+            task: Callable[[], object],
+            on_done: Callable[[Future[object]], None],
+            *,
+            uses_collection: bool,
+        ) -> None:
+            future: Future[object] = Future()
+            try:
+                future.set_result(task())
+            except Exception as error:
+                future.set_exception(error)
+            on_done(future)
+
+    monkeypatch.setattr(rwkv_scheduler, "_rwkv_score_prewarm_work_for_deck", prepare)
+    monkeypatch.setattr(
+        rwkv_scheduler,
+        "_rwkv_score_prewarm_applies",
+        lambda reviewer, deck_id: deck_id not in not_applicable,
+    )
+    monkeypatch.setattr(rwkv_scheduler, "score_reviewer_queue_order_async_work", score)
+    monkeypatch.setattr(rwkv_scheduler, "_set_rwkv_deck_count_scores", install)
+    monkeypatch.setattr(rwkv_scheduler, "_reviewer_backend_state_generation", lambda: 0)
+    monkeypatch.setattr(
+        rwkv_scheduler, "_rwkv_review_queue_context", lambda reviewer, deck_id: context
+    )
+    monkeypatch.setattr(rwkv_scheduler.logger, "exception", lambda *_a, **_k: None)
+    mw = SimpleNamespace(
+        col=SimpleNamespace(
+            sched=SimpleNamespace(deck_due_tree=lambda: SimpleNamespace())
+        ),
+        taskman=Taskman(),
+        progress=SimpleNamespace(
+            single_shot=lambda delay, callback: timers.append(callback)
+        ),
+    )
+    rwkv_scheduler.prepare_deck_browser_rwkv_counts_incrementally(
+        mw,
+        deck_ids,
+        should_continue=lambda: active,
+        on_update=lambda deck_id, tree: updates.append((deck_id, tree is not None)),
+        on_unavailable=lambda deck_id, reason: unavailable.append((deck_id, reason)),
+    )
+    while timers:
+        assert len(timers) == 1
+        assert not updates and not unavailable
+        active = not leave_before_retry
+        timers.pop()()
+    return updates, unavailable, prepared
+
+
+@pytest.mark.parametrize("stage", ["prepare", "score", "install"])
+@pytest.mark.parametrize("leave", [False, True])
+def test_deck_browser_retries_busy_counts_while_open(monkeypatch, stage, leave):
+    updates, unavailable, prepared = _run_deck_browser_counts(
+        monkeypatch,
+        [10],
+        install_results={10: [True]},
+        busy_stage=stage,
+        leave_before_retry=leave,
+    )
+    assert prepared == ([10] if leave else [10, 10, 10, 10])
+    assert updates == ([] if leave else [(10, True)])
+    assert unavailable == []
+
+
+def test_deck_browser_count_stale_result_is_retried_then_installed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    updates, unavailable, prepared = _run_deck_browser_counts(
+        monkeypatch, [10], install_results={10: [False, False, True]}
+    )
+
+    assert prepared == [10, 10, 10]
+    assert updates == [(10, True)]
+    assert unavailable == []
+
+
+def test_deck_browser_count_stale_three_times_is_unavailable(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    updates, unavailable, prepared = _run_deck_browser_counts(
+        monkeypatch,
+        [10, 20],
+        install_results={10: [False, False, False], 20: [True]},
+    )
+
+    assert prepared == [10, 10, 10, 20]
+    assert unavailable == [(10, "stale_after_retries")]
+    assert updates == [(20, True)]
+
+
+def test_deck_browser_count_error_in_one_scope_does_not_stop_the_next(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    updates, unavailable, _prepared = _run_deck_browser_counts(
+        monkeypatch,
+        [10, 20],
+        install_results={20: [True]},
+        failing_decks=[10],
+    )
+
+    assert unavailable == [(10, "error")]
+    assert updates == [(20, True)]
+
+
+def test_deck_browser_count_distinguishes_not_applicable_from_unprepared(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    updates, unavailable, _prepared = _run_deck_browser_counts(
+        monkeypatch,
+        [10, 20],
+        install_results={},
+        not_applicable=[10],
+        unprepared=[20],
+    )
+
+    assert updates == [(10, False)]
+    assert unavailable == [(20, "scores_not_prepared")]
+
+
 def test_deck_browser_count_prepare_skips_work_cancelled_while_queued(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -19559,6 +20143,7 @@ def test_deck_browser_count_prepare_skips_work_cancelled_while_queued(
         *,
         deck_id: int,
         reason: str,
+        raise_on_busy: bool,
     ) -> None:
         prepared_deck_ids.append(deck_id)
 
@@ -19606,6 +20191,7 @@ def test_deck_browser_count_prepare_failure_after_cancellation_is_ignored(
         *,
         deck_id: int,
         reason: str,
+        raise_on_busy: bool,
     ) -> None:
         nonlocal active
         active = False
@@ -19719,6 +20305,7 @@ def test_deck_browser_pending_rwkv_scopes_render_review_counts_as_ellipsis(
         review_count=8,
         review_uncapped=8,
         review_uncapped_including_children=8,
+        rwkv_review_headroom=0,
         children=[],
     )
     tree = SimpleNamespace(children=[pending_scope, ready_scope])
@@ -19727,11 +20314,78 @@ def test_deck_browser_pending_rwkv_scopes_render_review_counts_as_ellipsis(
     browser.web = SimpleNamespace(eval=scripts.append)
     browser._render_data = SimpleNamespace(tree=tree)
     browser._rwkv_pending_deck_ids = browser._deck_ids_in_rwkv_scopes(tree, [10])
+    browser._rwkv_unavailable_deck_ids = set()
 
     browser._render_rwkv_deck_counts()
 
     assert browser._rwkv_pending_deck_ids == {10, 11}
     assert "[[10, 1, 2, null], [11, 3, 4, null], [20, 6, 7, 8]]" in scripts[0]
+
+
+def test_deck_browser_renders_unavailable_rwkv_counts_as_question_mark(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from aqt.utils import tr
+
+    monkeypatch.setattr(
+        tr,
+        "decks_rwkv_count_unavailable_tooltip",
+        lambda *, count: f"unavailable, due {count}",
+        raising=False,
+    )
+    monkeypatch.setattr(tr, "decks_review_limit_tooltip", lambda **_kwargs: "limit")
+    from aqt.deckbrowser import DeckBrowser, RenderDeckNodeContext
+
+    child = SimpleNamespace(
+        deck_id=11,
+        new_count=0,
+        learn_count=0,
+        review_count=5,
+        review_uncapped_including_children=5,
+        children=[],
+        collapsed=False,
+        filtered=False,
+        level=2,
+        name="child",
+    )
+    scope = SimpleNamespace(
+        deck_id=10,
+        new_count=1,
+        learn_count=2,
+        review_count=60,
+        review_uncapped_including_children=800,
+        children=[child],
+        collapsed=False,
+        filtered=False,
+        level=1,
+        name="scope",
+    )
+    tree = SimpleNamespace(children=[scope])
+    scripts: list[str] = []
+    browser = DeckBrowser.__new__(DeckBrowser)
+    browser.web = SimpleNamespace(eval=scripts.append)
+    browser._render_data = SimpleNamespace(tree=tree)
+    browser._rwkv_pending_deck_ids = browser._deck_ids_in_rwkv_scopes(tree, [10])
+    browser._rwkv_unavailable_deck_ids = set()
+
+    browser._mark_rwkv_scope_unavailable(10, "error")
+
+    assert browser._rwkv_pending_deck_ids == set()
+    assert browser._rwkv_unavailable_deck_ids == {10, 11}
+    html_output = browser._render_deck_node(
+        scope,
+        RenderDeckNodeContext(
+            current_deck_id=0,
+            review_limit_labels=browser._review_limit_labels(tree),
+        ),
+    )
+    assert ">?</span>" in html_output
+    assert 'title="unavailable, due 800"' in html_output
+    assert "(/800)" not in html_output
+    assert ">60</span>" not in html_output
+    assert "[[10, 1, 2, 60], [11, 0, 0, 5]]" in scripts[-1]
+    assert '{"10": "unavailable, due 800", "11": "unavailable, due 5"}' in scripts[-1]
+    assert '{"10": ["", ""], "11": ["", ""]}' in scripts[-1]
 
 
 def test_deck_browser_keeps_pending_counts_when_cache_load_is_deferred() -> None:
@@ -19784,7 +20438,14 @@ def test_overview_renders_pending_rwkv_review_count_as_ellipsis(
 
     monkeypatch.setattr(tr, "_translate", lambda *args, **kwargs: "")
     scheduler = SimpleNamespace(
-        counts=lambda: (1, 2, 4_000),
+        get_queued_cards_without_states=lambda *, fetch_limit: (
+            scheduler_pb2.QueuedCards(
+                new_count=1,
+                learning_count=2,
+                review_count=4_000,
+                rwkv_review_headroom=10,
+            )
+        ),
         deck_due_tree=lambda _deck_id: SimpleNamespace(
             new_count=1,
             learn_count=2,
@@ -19806,6 +20467,7 @@ def test_overview_renders_pending_rwkv_review_count_as_ellipsis(
 
     assert "<span class=review-count>…</span>" in table
     assert "4000" not in table
+    assert "review-limit" not in table
 
 
 def test_overview_renders_before_requesting_rwkv_recovery(
@@ -19829,6 +20491,7 @@ def test_overview_renders_before_requesting_rwkv_recovery(
 
     scheduler = SimpleNamespace(counts=lambda: events.append("counts"))
     mw = SimpleNamespace(
+        state="overview",
         col=SimpleNamespace(sched=scheduler),
         web=SimpleNamespace(setFocus=lambda: events.append("focus")),
     )
@@ -19852,7 +20515,7 @@ def test_overview_renders_before_requesting_rwkv_recovery(
     monkeypatch.setattr(
         rwkv_scheduler,
         "prepare_current_deck_review_queue_scores",
-        lambda _mw, **_kwargs: events.append("prepare"),
+        lambda _mw, **_kwargs: events.append("prepare") or True,
     )
     monkeypatch.setattr(
         rwkv_scheduler,
@@ -19901,6 +20564,65 @@ def test_overview_count_scoring_does_not_replay_history(
     rwkv_scheduler.prepare_current_deck_review_queue_scores(object())
 
     assert calls == [False]
+
+
+@pytest.mark.parametrize("navigate_away", [False, True])
+def test_overview_retries_busy_counts_while_current(
+    monkeypatch: pytest.MonkeyPatch, navigate_away: bool
+) -> None:
+    from aqt.overview import Overview
+
+    queries = []
+    timers = []
+    renders = []
+
+    def query(*, parent, op, success):
+        return SimpleNamespace(
+            run_in_background=lambda: queries.append((lambda: op(parent.col), success))
+        )
+
+    def finish_query():
+        collect, success = queries.pop()
+        success(collect())
+
+    ready = iter([False, False, True])
+    monkeypatch.setattr("aqt.overview.QueryOp", query)
+    monkeypatch.setattr(
+        rwkv_scheduler,
+        "prepare_current_deck_review_queue_scores",
+        lambda *a, **kw: next(ready),
+    )
+    monkeypatch.setattr(
+        rwkv_scheduler, "request_rwkv_state_cache_recovery", lambda *a, **kw: False
+    )
+    overview = Overview.__new__(Overview)
+    overview.mw = SimpleNamespace(
+        state="overview",
+        col=SimpleNamespace(sched=SimpleNamespace(counts=lambda: (0, 0, 2))),
+        progress=SimpleNamespace(
+            single_shot=lambda _delay, callback: timers.append(callback)
+        ),
+        web=SimpleNamespace(setFocus=lambda: None),
+    )
+    overview._rwkv_count_generation = 0
+    overview._renderPage = lambda: renders.append(overview._rwkv_counts_pending)
+    overview._renderBottom = lambda: None
+
+    overview.refresh()
+    finish_query()
+    assert renders == [True]
+    timers.pop()()
+    finish_query()
+    assert renders == [True]
+    timers.pop()()
+    collect, success = queries.pop()
+    result = collect()
+    if navigate_away:
+        overview.mw.state = "review"
+    success(result)
+
+    assert renders == ([True] if navigate_away else [True, False])
+    assert not timers
 
 
 @pytest.mark.parametrize("enforce_grade_order", [True, False])
@@ -20106,8 +20828,83 @@ def test_rwkv_due_search_detection(
     assert rwkv_scheduler._search_uses_rwkv_curve_due(search) is curve_due
 
 
+@pytest.mark.parametrize(
+    ("search", "expected"),
+    [
+        ("is:due", True),
+        ("deck:current -is:due", True),
+        ("(IS:DUE OR is:new)", True),
+        ('"is:due"', True),
+        ("is:fsrs:due", False),
+        ("is:rwkv:due", False),
+        ("is:rwkv-curve:due", False),
+        ("tag:x-is:due", False),
+        ("front:is:due", False),
+        ("is:dues", False),
+    ],
+)
+def test_smart_due_search_detection(search: str, expected: bool) -> None:
+    assert rwkv_scheduler._search_uses_smart_due(search) is expected
+
+
+@pytest.mark.parametrize(
+    ("search", "instant_presets", "expected"),
+    [
+        ("deck:current is:due", True, True),
+        # Without RWKV-Instant presets, `is:due` is the stored due date.
+        ("deck:current is:due", False, False),
+        ("deck:current is:fsrs:due", True, False),
+        ("is:rwkv:due", False, True),
+        ("is:rwkv-curve:due", False, True),
+        ("prop:rwkv:r<0.9", False, True),
+        ("prop:r<0.9", True, False),
+    ],
+)
+def test_browser_search_needs_rwkv_scores(
+    monkeypatch: pytest.MonkeyPatch,
+    search: str,
+    instant_presets: bool,
+    expected: bool,
+) -> None:
+    config_reads: list[object] = []
+
+    def instant_due_enabled(reviewer: object) -> bool:
+        config_reads.append(reviewer)
+        return instant_presets
+
+    monkeypatch.setattr(rwkv_scheduler, "rwkv_instant_due_enabled", instant_due_enabled)
+
+    assert rwkv_scheduler.search_needs_rwkv_scores(object(), search) is expected
+    if not rwkv_scheduler._search_uses_smart_due(search):
+        assert config_reads == []
+
+
+def test_rwkv_instant_due_enabled_reads_deck_presets() -> None:
+    def collection(configs: list[dict[str, object]]) -> SimpleNamespace:
+        return SimpleNamespace(
+            mw=SimpleNamespace(
+                col=SimpleNamespace(
+                    decks=SimpleNamespace(all_config=lambda: configs),
+                    get_config=lambda _key: None,
+                )
+            )
+        )
+
+    instant = {"rwkvReviewEnabled": False, "rwkvReviewInstantOrderEnabled": True}
+    curve_only = {"rwkvReviewEnabled": True, "rwkvReviewInstantOrderEnabled": False}
+
+    assert rwkv_scheduler.rwkv_instant_due_enabled(collection([instant])) is True
+    assert rwkv_scheduler.rwkv_instant_due_enabled(collection([curve_only])) is False
+    assert rwkv_scheduler.rwkv_instant_due_enabled(collection([])) is False
+
+
+@pytest.mark.parametrize(
+    "search",
+    ["deck:current is:rwkv:due", "deck:current is:due"],
+)
 def test_prepare_stats_due_search_transports_dynamic_desired_retention(
     monkeypatch: pytest.MonkeyPatch,
+    search: str,
 ) -> None:
     class Backend:
         def __init__(self) -> None:
@@ -20204,18 +21001,18 @@ def test_prepare_stats_due_search_transports_dynamic_desired_retention(
         "_fresh_rwkv_review_queue_score_map",
         lambda _reviewer: {},
     )
+    # A preset uses RWKV-Instant, so plain `is:due` needs eligibility inputs.
+    monkeypatch.setattr(rwkv_scheduler, "rwkv_instant_due_enabled", lambda _r: True)
 
     backend = Backend()
     previous_backend = set_reviewer_backend(backend)
     try:
-        status = prepare_stats_retrievability_scores(
-            reviewer,
-            "deck:current is:rwkv:due",
-        )
+        status = prepare_stats_retrievability_scores(reviewer, search)
     finally:
         set_reviewer_backend(previous_backend)
 
     assert status == rwkv_scheduler.RwkvStatsPreparationStatus.READY
+    assert rpc.stats_calls[0]["instant_due"] is True
     assert len(backend.review_inputs) == 1
     assert backend.review_inputs[0].target_retentions == pytest.approx(
         (0.40, 0.40, 0.40, 0.40)
@@ -20314,9 +21111,11 @@ def test_filtered_deck_retrievability_prepares_rwkv_candidate_scores(
         prepare_instant_due: bool = False,
         prepare_curve_due: bool = False,
         prepare_curve_retrievability: bool = False,
+        snapshot_key: str | None = None,
     ) -> rwkv_scheduler.RwkvStatsPreparationStatus:
         assert warm_up_if_needed
         assert allow_full_replay
+        assert snapshot_key == rwkv_scheduler.RWKV_FILTERED_BUILD_SNAPSHOT_KEY
         prepared.append(
             (
                 reviewer,
@@ -20578,7 +21377,8 @@ def test_filtered_deck_waits_for_busy_backend_before_mutating(
             else collection_pb2.OpChangesWithId(id=200)
         ]
         call = col._backend.stats_calls[-1]
-        assert call["search"] == "deck:current AND -is:suspended"
+        # Filtered builds read scores published under their reserved key.
+        assert call["search"] == rwkv_scheduler.RWKV_FILTERED_BUILD_SNAPSHOT_KEY
         assert [score.retrievability for score in call["scores"]] == [
             pytest.approx(0.64)
         ]
@@ -20982,15 +21782,18 @@ def test_stats_score_transport_includes_due_metadata() -> None:
     class Backend:
         def __init__(self) -> None:
             self.scores: list[object] = []
+            self.instant_due: bool | None = None
 
         def set_rwkv_stats_graph_scores(
             self,
             *,
             search: str,
             scores: list[object],
+            instant_due: bool,
         ) -> None:
             assert search == "is:rwkv:due"
             self.scores = scores
+            self.instant_due = instant_due
 
     backend = Backend()
     reviewer = SimpleNamespace(
@@ -21004,7 +21807,9 @@ def test_stats_score_transport_includes_due_metadata() -> None:
         intervening_reviews_by_card_id={1: 3},
         curve_due_card_ids={2},
         curve_retrievabilities_by_card_id={1: 0.6},
+        instant_due=True,
     )
+    assert backend.instant_due is True
 
     first, second = backend.scores
     assert getattr(first, "target_retention") == pytest.approx(0.8)
@@ -23329,10 +24134,9 @@ def test_card_info_configures_embedded_backend_for_rwkv_enabled_card(
             "model_path": model_path,
             "device": "cpu",
             "dtype": "float",
-            "state_precision": "cards_int4_notes_int8",
-            # Small without RWKV-Instant: its two-head model, the show-time
-            # retrain (SM92), since the family wiring (SM114).
-            "model": "sm92",
+            "state_precision": "compact_lowrank",
+            # Small without RWKV-Instant uses its two-head model.
+            "model": "sm118",
         }
     ]
 
@@ -24498,10 +25302,9 @@ def test_configure_reviewer_backend_uses_embedded_default(
             "model_path": model_path,
             "device": "cpu",
             "dtype": "float",
-            "state_precision": "cards_int4_notes_int8",
-            # Small without RWKV-Instant: its two-head model, the show-time
-            # retrain (SM92), since the family wiring (SM114).
-            "model": "sm92",
+            "state_precision": "compact_lowrank",
+            # Small without RWKV-Instant uses its two-head model.
+            "model": "sm118",
         }
     ]
 
@@ -24574,10 +25377,9 @@ def test_configure_reviewer_backend_uses_model_env_with_embedded_runner(
             "model_path": Path("/tmp/custom-rwkv.pth"),
             "device": "mps",
             "dtype": "bfloat16",
-            "state_precision": "cards_int4_notes_int8",
-            # A custom checkpoint replaces Small's two-head model, the show-time
-            # retrain (SM92), since the family wiring (SM114).
-            "model": "sm92",
+            "state_precision": "compact_lowrank",
+            # A custom checkpoint replaces Small's two-head model.
+            "model": "sm118",
         }
     ]
 
@@ -25051,8 +25853,11 @@ class _RwkvQueueScoreRpc:
         *,
         search: str,
         scores: list[object],
+        instant_due: bool = False,
     ) -> None:
-        self.stats_calls.append({"search": search, "scores": scores})
+        self.stats_calls.append(
+            {"search": search, "scores": scores, "instant_due": instant_due}
+        )
 
     def set_rwkv_card_info_score(self, message: Any) -> None:
         card_id = getattr(message, "card_id")
@@ -26778,14 +27583,20 @@ def test_rwkv_workload_forecast_job_reports_progress_and_result(
     )
 
 
+@pytest.mark.parametrize("answer_time_head", [False, True])
 @pytest.mark.parametrize("curve_preset", [False, True])
-def test_card_info_without_curve_model_omits_curve_and_answer_time_rows(
+def test_card_info_without_curve_model_omits_curve_rows(
     curve_preset: bool,
+    monkeypatch: pytest.MonkeyPatch,
+    answer_time_head: bool,
 ) -> None:
-    """The show-time instant-only model, stage 2 (SM98) alone: RWKV-Instant's
-    recall, buttons and after-review rows only. No RWKV-Curve S90 rows and no
-    answer-time rows, even for a preset that turned on RWKV-Curve before the
-    runtime is reopened; FSRS rows come from the card's own stats."""
+    """An Instant-Only model alone (the longer Small Instant-Only model
+    (SM113)): RWKV-Instant's recall, buttons and after-review rows, and the
+    answer-time rows only when the runtime has an answer-time head (an
+    instant-only model alone answers with its own head since the time heads
+    for the family (SM117)). No RWKV-Curve S90 rows, even for a preset that
+    turned on RWKV-Curve before the runtime is reopened; FSRS rows come from
+    the card's own stats."""
 
     expected_snapshot = RwkvBackendCacheSnapshot(
         card_states={},
@@ -26797,7 +27608,7 @@ def test_card_info_without_curve_model_omits_curve_and_answer_time_rows(
     )
 
     class InstantOnlyBackend:
-        model_name = "sm98"
+        model_name = "sm113"
         instant_model_name = None
 
         def predict_review(
@@ -26813,10 +27624,16 @@ def test_card_info_without_curve_model_omits_curve_and_answer_time_rows(
             )
 
         def has_answer_time_head(self) -> bool:
-            return True
+            return answer_time_head
 
         def predict_answer_time(self, *_args: object) -> object:
-            raise AssertionError("no answer time without a curve model")
+            if not answer_time_head:
+                raise AssertionError("no answer time without a head")
+            return rwkv_answer_time.RwkvAnswerTimePrediction(
+                median_seconds=(9.0, 7.0, 5.0, 3.0),
+                fast_probabilities=(0.1, 0.2, 0.3, 0.4),
+                mixed_median_seconds=6.0,
+            )
 
         def cache_snapshot(self) -> RwkvBackendCacheSnapshot:
             return expected_snapshot
@@ -26841,6 +27658,11 @@ def test_card_info_without_curve_model_omits_curve_and_answer_time_rows(
                 for answer in answers
             ]
 
+    monkeypatch.setattr(
+        rwkv_scheduler,
+        "_rwkv_answer_time_history_features",
+        lambda _reviewer, _card_id: [0.0] * 26,
+    )
     backend = InstantOnlyBackend()
     set_reviewer_backend(backend)
     assert not rwkv_scheduler.rwkv_workload_simulation_available()
@@ -26859,16 +27681,28 @@ def test_card_info_without_curve_model_omits_curve_and_answer_time_rows(
         fallback_source="FSRS",
     )
 
+    answer_time_rows = (
+        [
+            (
+                "RWKV : Answer Time by Button",
+                "Again:9.0s Hard:7.0s Good:5.0s Easy:3.0s",
+            ),
+            ("RWKV : Expected Answer Time", "6.0s (under 3.9s if Good: 30%)"),
+        ]
+        if answer_time_head
+        else []
+    )
     assert rows == [
         ("RWKV computed R", "45%"),
         RWKV_BUTTON_PROBABILITY_ROW,
         ("Retrievability source", "RWKV"),
+        *answer_time_rows,
         ("RWKV : R After Review", "Again:65% Hard:70% Good:75% Easy:80%"),
         ("RWKV : R After 10min", "Again:66% Hard:71% Good:76% Easy:81%"),
     ]
     labels = {label for label, _ in rows}
     assert not labels & {"RWKV Curve Next S90", "FSRS Next S90"}
-    assert not any("answer time" in label.lower() for label in labels)
+    assert any("answer time" in label.lower() for label in labels) == answer_time_head
 
 
 def test_instant_only_prediction_keeps_fsrs_scheduling_states() -> None:

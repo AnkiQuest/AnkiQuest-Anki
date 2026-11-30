@@ -1,9 +1,13 @@
 <!--
 <<<<<<< HEAD
+<<<<<<< HEAD
 Copyright: Anki Software, LLC and contributors
 =======
 Copyright: Ankitects Pty Ltd and contributors
 >>>>>>> a8cf880ce2907229d2edcadcd6977d855b7954a8
+=======
+Copyright: Anki Software, LLC and contributors
+>>>>>>> d4f47c2e4b455695ac737608f5d6565fc9171950
 License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
 -->
 <script lang="ts">
@@ -14,6 +18,7 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
     import Item from "#lib/components/Item.svelte";
 =======
     import type { Choice } from "$lib/components/EnumSelector.svelte";
+    import EnumSelector from "$lib/components/EnumSelector.svelte";
     import Item from "$lib/components/Item.svelte";
 >>>>>>> a8cf880ce2907229d2edcadcd6977d855b7954a8
 
@@ -29,6 +34,7 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
     import SchedulerSelect from "./SchedulerSelect.svelte";
 
     export let state: DeckOptionsState;
+    export let study = false;
     export let onSelect: () => void;
     export let openHelp: (key: string) => void;
 
@@ -55,6 +61,7 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
 </script>
 
 <div class="scheduler-options">
+<<<<<<< HEAD
     <Item>
         <SchedulerSelect
             id="review-scheduler"
@@ -71,17 +78,61 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
     </Item>
 
     {#if $config.rwkvReviewInstantOrderEnabled}
+=======
+    {#if study}
+        <Item>
+            <div class="study-line">
+                <span>
+                    {tr.deckConfigSchedulerReview()}
+                    <EnumSelector
+                        inlineValue
+                        accessibleLabel={tr.deckConfigSchedulerReview()}
+                        value={scheduler($config)}
+                        choices={schedulerChoices}
+                        on:change={(e) => selectScheduler(e.detail.value)}
+                    />
+                </span>
+                {#if $config.rwkvReviewInstantOrderEnabled}
+                    <span>
+                        {tr.deckConfigSchedulerDueDates()}
+                        <EnumSelector
+                            inlineValue
+                            accessibleLabel={tr.deckConfigSchedulerDueDates()}
+                            value={dueDateScheduler($config)}
+                            choices={dueDateChoices}
+                            on:change={(e) => selectDueDates(e.detail.value)}
+                        />
+                    </span>
+                {/if}
+            </div>
+        </Item>
+    {:else}
+>>>>>>> d4f47c2e4b455695ac737608f5d6565fc9171950
         <Item>
             <SchedulerSelect
-                id="due-date-scheduler"
-                title={tr.deckConfigSchedulerDueDates()}
-                recommended="FSRS-7"
-                value={dueDateScheduler($config)}
-                choices={dueDateChoices}
-                onChange={selectDueDates}
-                onHelp={() => openHelp("dueDates")}
+                id="review-scheduler"
+                title={tr.deckConfigSchedulerReview()}
+                recommended="RWKV-Instant"
+                value={scheduler($config)}
+                choices={schedulerChoices}
+                onChange={selectScheduler}
+                onHelp={() => openHelp("review")}
             />
         </Item>
+
+        {#if $config.rwkvReviewInstantOrderEnabled}
+            <Item>
+                <SchedulerSelect
+                    id="due-date-scheduler"
+                    title={tr.deckConfigSchedulerDueDates()}
+                    recommended="FSRS-7"
+                    value={dueDateScheduler($config)}
+                    choices={dueDateChoices}
+                    onChange={selectDueDates}
+                    onHelp={() => openHelp("dueDates")}
+                />
+            </Item>
+        {/if}
     {/if}
 </div>
 

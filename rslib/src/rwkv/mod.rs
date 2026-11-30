@@ -1,8 +1,12 @@
 <<<<<<< HEAD
+<<<<<<< HEAD
 // Copyright: Anki Software, LLC and contributors
 =======
 // Copyright: Ankitects Pty Ltd and contributors
 >>>>>>> a8cf880ce2907229d2edcadcd6977d855b7954a8
+=======
+// Copyright: Anki Software, LLC and contributors
+>>>>>>> d4f47c2e4b455695ac737608f5d6565fc9171950
 // License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
 
 //! Both verified RWKV architectures, with one specialized engine selected per
@@ -10,6 +14,10 @@
 
 // Both engines intentionally compile the same sources with different dimensions.
 #![allow(clippy::duplicate_mod)]
+// Rust 1.99 suggests `as_chunks` for constant-size `chunks_exact`. The RWKV
+// kernels keep their verified, bit-exact loops until they are migrated and
+// re-benchmarked separately.
+#![allow(clippy::chunks_exact_to_as_chunks)]
 
 // The feature controls only the primary engine used by the offline benchmark
 // API.
@@ -18,6 +26,7 @@ const SMALL_MODEL: bool = cfg!(feature = "rwkv-sm40");
 // (scheduler/rwkv/offline_engine.rs)
 pub(crate) mod alternate;
 mod answer_time;
+mod answer_time_recal;
 mod api;
 pub mod paired;
 mod runtime;
@@ -25,9 +34,16 @@ pub use answer_time::AnswerTimeHistory;
 pub use answer_time::AnswerTimePrediction;
 pub use answer_time::ANSWER_TIME_BINS;
 pub use answer_time::ANSWER_TIME_FEATURES;
+pub use answer_time_recal::AnswerTimeRecalibration;
+pub use answer_time_recal::TimedEvents;
+pub use answer_time_recal::ANSWER_TIME_RECAL_SECONDS;
+// kuma3's own pair (scheduler/rwkv/offline_engine.rs) blends as the fork's
+pub(crate) use runtime::ensemble_instant;
+pub use runtime::AnswerTimeRecalibrator;
 pub use runtime::ModelKind;
 pub use runtime::RwkvRuntime;
 pub use runtime::RwkvRuntimeState;
+pub(crate) use runtime::TINY_INSTANT_ENSEMBLE_WEIGHT;
 include!("engine.rs");
 #[cfg(test)]
 mod app_speed_bench;
@@ -40,6 +56,8 @@ mod checkpoint_compression_bench;
 >>>>>>> a8cf880ce2907229d2edcadcd6977d855b7954a8
 #[path = "legacy_tests.rs"]
 mod legacy_tests;
+#[cfg(test)]
+mod long_card_tests;
 #[cfg(test)]
 mod model_size_bench;
 <<<<<<< HEAD

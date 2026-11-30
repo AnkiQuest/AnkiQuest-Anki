@@ -42,19 +42,27 @@ jobs:
 
       - name: Install Rust toolchain
 <<<<<<< HEAD
+<<<<<<< HEAD
         uses: actions-rust-lang/setup-rust-toolchain@a188e68d0fd2bd36ad51dccb2b07ba6e75105f30 #v2.0.1
 =======
         uses: actions-rust-lang/setup-rust-toolchain@166cdcfd11aee3cb47222f9ddb555ce30ddb9659 #v1
 >>>>>>> a8cf880ce2907229d2edcadcd6977d855b7954a8
+=======
+        uses: actions-rust-lang/setup-rust-toolchain@a188e68d0fd2bd36ad51dccb2b07ba6e75105f30 #v2.0.1
+>>>>>>> d4f47c2e4b455695ac737608f5d6565fc9171950
         with:
           cache: false
 
       - name: Install cargo-deny
 <<<<<<< HEAD
+<<<<<<< HEAD
         uses: taiki-e/install-action@b80e2bb2635f28eb98b9fce1e2f0887e1535c6b2 #v2.90.0
 =======
         uses: taiki-e/install-action@67729d5c413db75907f0ad1e39bb04b9c868ff60 #v2.85.7
 >>>>>>> a8cf880ce2907229d2edcadcd6977d855b7954a8
+=======
+        uses: taiki-e/install-action@b80e2bb2635f28eb98b9fce1e2f0887e1535c6b2 #v2.90.0
+>>>>>>> d4f47c2e4b455695ac737608f5d6565fc9171950
         with:
           tool: |
             cargo-deny@0.20.2

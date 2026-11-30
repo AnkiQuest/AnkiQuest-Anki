@@ -1,5 +1,5 @@
 <!--
-Copyright: Ankitects Pty Ltd and contributors
+Copyright: Anki Software, LLC and contributors
 License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
 -->
 <script lang="ts">
@@ -19,7 +19,6 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
     import { onDestroy } from "svelte";
 
     import DynamicallySlottable from "$lib/components/DynamicallySlottable.svelte";
-    import CheckBox from "$lib/components/CheckBox.svelte";
     import HelpModal from "$lib/components/HelpModal.svelte";
     import Item from "$lib/components/Item.svelte";
     import SettingTitle from "$lib/components/SettingTitle.svelte";
@@ -35,13 +34,11 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
     import SpinBoxFloatRow from "./SpinBoxFloatRow.svelte";
 
     export let state: DeckOptionsState;
+    export let study = false;
     export let onPresetChange: () => void;
 
     const config = state.currentConfig;
     const defaults = state.defaults;
-    const rwkvRespectSubdeckMinimums = state.rwkvRespectSubdeckMinimums;
-    const rwkvApplyRespectSubdeckMinimumsToChildren =
-        state.rwkvApplyRespectSubdeckMinimumsToChildren;
     const newCardsIgnoreReviewLimit = state.newCardsIgnoreReviewLimit;
     const reviewFuzzEnabled = state.reviewFuzzEnabled;
     const reviewFuzzBase = state.reviewFuzzBase;
@@ -142,14 +139,6 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
         rwkvEnforceGradeOrder: {
             title: tr.deckConfigRwkvReviewEnforceGradeOrder(),
             help: tr.deckConfigRwkvReviewEnforceGradeOrderTooltip(),
-        },
-        rwkvMinimumReviewsPerDay: {
-            title: tr.deckConfigRwkvReviewMinimumReviewsPerDay(),
-            help: tr.deckConfigRwkvReviewMinimumReviewsPerDayTooltip(),
-        },
-        rwkvRespectSubdeckMinimums: {
-            title: tr.deckConfigRwkvReviewRespectSubdeckMinimums(),
-            help: tr.deckConfigRwkvReviewRespectSubdeckMinimumsTooltip(),
         },
         rwkvCandidateRefresh: {
             title: tr.deckConfigRwkvReviewCandidateRefresh(),
@@ -291,42 +280,10 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
                     {tr.deckConfigRwkvInstantDescription()}
                 </p>
 
-                <div class="rwkv-minimum-reviews">
-                    <SpinBoxFloatRow
-                        bind:value={$config.rwkvReviewMinimumReviewsPerDay}
-                        defaultValue={defaults.rwkvReviewMinimumReviewsPerDay}
-                        min={0}
-                        max={9999}
-                        step={1}
-                    >
-                        <SettingTitle
-                            on:click={() => openSettingHelp("rwkvMinimumReviewsPerDay")}
-                        >
-                            {tr.deckConfigRwkvReviewMinimumReviewsPerDay()}
-                        </SettingTitle>
-                    </SpinBoxFloatRow>
-                </div>
-
-                <Item>
-                    <SwitchRow
-                        bind:value={$rwkvRespectSubdeckMinimums}
-                        defaultValue={false}
-                    >
-                        <SettingTitle
-                            on:click={() =>
-                                openSettingHelp("rwkvRespectSubdeckMinimums")}
-                        >
-                            {tr.deckConfigRwkvReviewRespectSubdeckMinimums()}
-                        </SettingTitle>
-                    </SwitchRow>
-                    <CheckBox bind:value={$rwkvApplyRespectSubdeckMinimumsToChildren}>
-                        {tr.deckConfigRwkvApplyRespectSubdeckMinimumsToChildren()}
-                    </CheckBox>
-                </Item>
-
                 <h2 class="rwkv-subheading">Same-Day Repeats</h2>
 
                 <RwkvRepeatSpacing
+                    {study}
                     bind:reviews={$config.rwkvReviewMinInterveningReviews}
                     bind:seconds={$config.rwkvReviewMinElapsedSecs}
                     defaultReviews={defaults.rwkvReviewMinInterveningReviews}
@@ -425,7 +382,7 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
                 </div>
             {/if}
 
-            <details class="rwkv-advanced">
+            <details class="rwkv-advanced" open={study}>
                 <summary>{tr.deckConfigAdvancedTitle()}</summary>
                 <!-- kuma3 fills these from its own settings and stores them there on save
                      (Settings > kuma3 > RWKV model, Use one model for RWKV). -->
@@ -455,6 +412,9 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
                     </SwitchRow>
                     <SpinBoxFloatRow
                         bind:value={$config.rwkvReviewRefreshInterval}
+                        inlineLabel={study
+                            ? tr.deckConfigRwkvReviewRefreshInterval()
+                            : undefined}
                         defaultValue={defaults.rwkvReviewRefreshInterval}
                         min={1}
                         max={10000}
@@ -555,11 +515,6 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
         font-size: 0.875rem;
         font-weight: 600;
         margin: 1rem 0 0.25rem;
-    }
-
-    .rwkv-minimum-reviews {
-        --gutter-inline: 0;
-        margin-top: 0.75rem;
     }
 
     .rwkv-advanced {

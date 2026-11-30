@@ -16,6 +16,7 @@ pub use anki_proto::deck_config::deck_config::config::NewCardSortOrder;
 pub use anki_proto::deck_config::deck_config::config::QuestionAction;
 pub use anki_proto::deck_config::deck_config::config::ReviewCardOrder;
 pub use anki_proto::deck_config::deck_config::config::ReviewMix;
+pub use anki_proto::deck_config::deck_config::config::SuspendedCardOrder;
 pub use anki_proto::deck_config::deck_config::Config as DeckConfigInner;
 pub(crate) use fork_fields::deck_config_inner_for_storage;
 pub(crate) use fork_fields::restore_fork_fields_from_other;
@@ -23,6 +24,7 @@ pub use schema11::DeckConfSchema11;
 pub use schema11::NewCardOrderSchema11;
 pub(crate) use update::fsrs7_enable_scheduling_penalties;
 pub(crate) use update::fsrs7_optimize_include_same_day_reviews;
+pub(crate) use update::update_deck_limits;
 pub use update::UpdateDeckConfigsRequest;
 
 /// Old deck config and cards table store 250% as 2500.
@@ -34,6 +36,7 @@ use crate::scheduler::states::review::INITIAL_EASE_FACTOR;
 
 define_newtype!(DeckConfigId, i64);
 
+const DECK_OPTIONS_KEY: &str = "jschoreels.deckoptions";
 pub const DEFAULT_REVIEW_FUZZ_BASE: f32 = 1.0;
 pub const DEFAULT_REVIEW_FUZZ_FACTOR_SHORT: f32 = 0.15;
 pub const DEFAULT_REVIEW_FUZZ_FACTOR_MID: f32 = 0.10;
@@ -88,6 +91,9 @@ const DEFAULT_DECK_CONFIG_INNER: DeckConfigInner = DeckConfigInner {
     rwkv_review_refresh_on_exit: false,
     rwkv_review_allow_same_day_review: DEFAULT_RWKV_REVIEW_ALLOW_SAME_DAY_REVIEW,
     same_day_reviews_ignore_review_limit: false,
+    include_suspended_cards_in_learnable_pool: false,
+    suspended_card_order: SuspendedCardOrder::Mixed as i32,
+    new_card_gather_field: String::new(),
     rwkv_review_instant_order_enabled: false,
     rwkv_review_dynamic_preset_replay: false,
     rwkv_review_candidate_refresh_enabled: false,
@@ -98,6 +104,7 @@ const DEFAULT_DECK_CONFIG_INNER: DeckConfigInner = DeckConfigInner {
         DEFAULT_RWKV_REVIEW_FIRST_REVIEW_ELAPSED_FROM_CARD_CREATION,
     rwkv_review_enforce_grade_order: DEFAULT_RWKV_REVIEW_ENFORCE_GRADE_ORDER,
     rwkv_review_minimum_reviews_per_day: 0,
+    rwkv_review_new_cards_ignore_minimum_reviews: false,
     disable_autoplay: false,
     cap_answer_time_to_secs: 60,
     show_timer: false,
@@ -163,7 +170,7 @@ impl DeckConfig {
         let Ok(other) = serde_json::from_slice::<serde_json::Value>(&self.inner.other) else {
             return ReviewMix::MixWithReviews;
         };
-        let Some(metadata) = other.get("jschoreels.deckoptions") else {
+        let Some(metadata) = other.get(DECK_OPTIONS_KEY) else {
             return ReviewMix::MixWithReviews;
         };
         if let Some(value) = metadata.get("intraday_learning_mix") {
@@ -485,10 +492,112 @@ fn ensure_u32_valid(val: &mut u32, default: u32, min: u32, max: u32) {
 #[cfg(test)]
 mod tests {
 <<<<<<< HEAD
+<<<<<<< HEAD
 
+=======
+>>>>>>> d4f47c2e4b455695ac737608f5d6565fc9171950
     use std::assert_matches;
 
     use super::*;
+
+    #[test]
+    fn intraday_learning_mix_reads_modes_and_legacy_toggle() -> Result<()> {
+        for (metadata, expected) in [
+            (serde_json::json!({}), ReviewMix::MixWithReviews),
+            (
+                serde_json::json!({"intraday_learning_before_reviews": false}),
+                ReviewMix::MixWithReviews,
+            ),
+            (
+                serde_json::json!({"intraday_learning_before_reviews": true}),
+                ReviewMix::BeforeReviews,
+            ),
+            (
+                serde_json::json!({"intraday_learning_mix": 0}),
+                ReviewMix::MixWithReviews,
+            ),
+            (
+                serde_json::json!({"intraday_learning_mix": 1}),
+                ReviewMix::AfterReviews,
+            ),
+            (
+                serde_json::json!({"intraday_learning_mix": 2}),
+                ReviewMix::BeforeReviews,
+            ),
+            (
+                serde_json::json!({"intraday_learning_mix": 99}),
+                ReviewMix::MixWithReviews,
+            ),
+            (
+                serde_json::json!({"intraday_learning_mix": "before"}),
+                ReviewMix::MixWithReviews,
+            ),
+            (
+                serde_json::json!({"intraday_learning_mix": 1, "intraday_learning_before_reviews": true}),
+                ReviewMix::AfterReviews,
+            ),
+        ] {
+            let mut config = DeckConfig::default();
+            config.inner.other = serde_json::to_vec(&serde_json::json!({
+                "jschoreels.deckoptions": metadata,
+            }))?;
+            assert_eq!(config.intraday_learning_mix(), expected, "{metadata}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn fsrs_params_respects_selected_version_when_usable() {
+        let mut config = DeckConfig::default();
+        config.inner.fsrs_version = FsrsVersion::Six as i32;
+        config.inner.fsrs_params_6 = vec![1.0_f32; 21];
+        config.inner.fsrs_params_7 = vec![2.0_f32; 34];
+
+        assert_eq!(config.fsrs_params(), &[1.0_f32; 21]);
+    }
+
+    #[test]
+    fn unoptimized_fsrs7_uses_fsrs7_defaults() {
+        let mut config = DeckConfig::default();
+        config.inner.fsrs_version = FsrsVersion::Seven as i32;
+        config.inner.fsrs_params_7.clear();
+        config.inner.fsrs_params_6 = vec![2.0_f32; 21];
+
+        assert_eq!(config.fsrs_params(), fsrs::DEFAULT_PARAMETERS);
+    }
+
+    #[test]
+    fn unoptimized_legacy_versions_keep_fsrs6_defaults() {
+        for version in [FsrsVersion::Six, FsrsVersion::Five, FsrsVersion::Four] {
+            let mut config = DeckConfig::default();
+            config.inner.fsrs_version = version as i32;
+
+            assert_eq!(config.fsrs_params(), fsrs::FSRS6_DEFAULT_PARAMETERS);
+        }
+    }
+
+    #[test]
+    fn maximum_rwkv_batch_size_is_preserved() {
+        let mut config = DeckConfig::default().inner;
+        config.rwkv_review_batch_size = 8192;
+
+        ensure_deck_config_values_valid(&mut config);
+
+        assert_eq!(config.rwkv_review_batch_size, 8192);
+    }
+
+    #[test]
+    fn invalid_rwkv_batch_size_uses_default() {
+        let mut config = DeckConfig::default().inner;
+        config.rwkv_review_batch_size = 8193;
+
+        ensure_deck_config_values_valid(&mut config);
+
+        assert_eq!(
+            config.rwkv_review_batch_size,
+            DEFAULT_RWKV_REVIEW_BATCH_SIZE
+        );
+    }
 
     #[test]
     fn get_deck_config_returns_created_config() -> Result<()> {
@@ -679,6 +788,7 @@ mod tests {
         );
 
         Ok(())
+<<<<<<< HEAD
     }
 
     #[test]
@@ -783,5 +893,7 @@ mod tests {
             config.rwkv_review_batch_size,
             DEFAULT_RWKV_REVIEW_BATCH_SIZE
         );
+=======
+>>>>>>> d4f47c2e4b455695ac737608f5d6565fc9171950
     }
 }

@@ -1,8 +1,12 @@
 <<<<<<< HEAD
+<<<<<<< HEAD
 // Copyright: Anki Software, LLC and contributors
 =======
 // Copyright: Ankitects Pty Ltd and contributors
 >>>>>>> a8cf880ce2907229d2edcadcd6977d855b7954a8
+=======
+// Copyright: Anki Software, LLC and contributors
+>>>>>>> d4f47c2e4b455695ac737608f5d6565fc9171950
 // License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
 
 //! Compare two scheduling policies against the same simulated learner.
@@ -141,7 +145,7 @@ impl BackgroundReplay {
                 worker.apply_simulation_answer(answer, states)?;
             }
         } else {
-            replay_background_batch(&answers, worker, states);
+            replay_background_batch(&answers, worker, states)?;
         }
         *cursor = end;
         Ok(())
@@ -152,7 +156,7 @@ fn replay_background_batch(
     answers: &[ReviewInput],
     worker: &mut RwkvInference,
     states: &mut SimulationStates<'_>,
-) {
+) -> io::Result<()> {
     fn import(
         own: &mut HashMap<i64, ModuleState>,
         base: &HashMap<i64, ModuleState>,
@@ -189,7 +193,7 @@ fn replay_background_batch(
         global: states.global.take().or_else(|| states.base.global.clone()),
         ..Default::default()
     };
-    bulk::replay_simulation_background(worker, &mut replay_states, answers);
+    let result = bulk::replay_simulation_background(worker, &mut replay_states, answers);
     fn unshare(mut map: SharedStateMap) -> HashMap<i64, ModuleState> {
         map.ids()
             .into_iter()
@@ -201,6 +205,7 @@ fn replay_background_batch(
     states.deck = replay_states.deck;
     states.preset = replay_states.preset;
     states.global = replay_states.global;
+    result
 }
 
 impl RwkvInference {
@@ -1088,7 +1093,11 @@ mod tests {
 
     #[test]
     fn batched_background_preserves_sequential_state_and_features() {
-        for precision in [StatePrecision::F32, StatePrecision::Int4CardsInt8Notes] {
+        for precision in [
+            StatePrecision::F32,
+            StatePrecision::Int4CardsInt8Notes,
+            StatePrecision::CompactCardsInt8,
+        ] {
             check_batched_background_state(precision);
         }
     }
@@ -1118,7 +1127,7 @@ mod tests {
                 .apply_simulation_answer(answer, &mut sequential_states)
                 .unwrap();
         }
-        replay_background_batch(&answers, &mut batched, &mut batched_states);
+        replay_background_batch(&answers, &mut batched, &mut batched_states).unwrap();
         assert_eq!(sequential.cache_state(), batched.cache_state());
         for input in &inputs {
             let query = &input.input.review_input;

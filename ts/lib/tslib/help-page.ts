@@ -5,6 +5,9 @@
 export const HelpPage = {
     DeckOptions: {
 <<<<<<< HEAD
+<<<<<<< HEAD
+=======
+>>>>>>> d4f47c2e4b455695ac737608f5d6565fc9171950
         maximumInterval: "https://docs.ankiweb.net/manual/deck-options#maximum-interval",
         startingEase: "https://docs.ankiweb.net/manual/deck-options#starting-ease",
         easyBonus: "https://docs.ankiweb.net/manual/deck-options#easy-bonus",
@@ -34,6 +37,7 @@ export const HelpPage = {
     Leeches: {
         leeches: "https://docs.ankiweb.net/manual/leeches",
         waiting: "https://docs.ankiweb.net/manual/leeches#waiting",
+<<<<<<< HEAD
 =======
         maximumInterval: "https://docs.ankiweb.net/deck-options.html#maximum-interval",
         startingEase: "https://docs.ankiweb.net/deck-options.html#starting-ease",
@@ -65,6 +69,8 @@ export const HelpPage = {
         leeches: "https://docs.ankiweb.net/manual/leeches",
         waiting: "https://docs.ankiweb.net/leeches.html#waiting",
 >>>>>>> a8cf880ce2907229d2edcadcd6977d855b7954a8
+=======
+>>>>>>> d4f47c2e4b455695ac737608f5d6565fc9171950
     },
     Studying: {
         siblingsAndBurying: "https://docs.ankiweb.net/manual/studying#siblings-and-burying",

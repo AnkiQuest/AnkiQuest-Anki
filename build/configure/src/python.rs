@@ -216,6 +216,7 @@ pub fn check_python(build: &mut Build) -> Result<()> {
         "check:pytest:tools",
         PythonTest {
             folder: "tools/tests",
+            ignore: None,
             deps: inputs![glob!["tools/**/*.py"]],
         },
     )?;

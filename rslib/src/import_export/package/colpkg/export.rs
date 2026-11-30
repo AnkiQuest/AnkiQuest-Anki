@@ -360,10 +360,14 @@ mod test {
         const ENV: &str = "ANKI_TEST_BACKUP_WRITE_FAILURE";
         if let Some(backup_dir) = std::env::var_os(ENV) {
 <<<<<<< HEAD
+<<<<<<< HEAD
             use rand::Rng;
 =======
             use rand::RngCore;
 >>>>>>> a8cf880ce2907229d2edcadcd6977d855b7954a8
+=======
+            use rand::Rng;
+>>>>>>> d4f47c2e4b455695ac737608f5d6565fc9171950
             use rand::SeedableRng;
 
             let mut data = vec![0; 64 * 1024];

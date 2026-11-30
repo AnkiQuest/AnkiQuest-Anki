@@ -1,4 +1,4 @@
-# Copyright: Ankitects Pty Ltd and contributors
+# Copyright: Anki Software, LLC and contributors
 # License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
 
 import threading
@@ -182,6 +182,19 @@ def test_partial_forecast_waits_for_center_and_keeps_missing_bounds(
     assert [entry["day"] for entry in result["daily"]] == [0, 1]
     assert result["scenario_daily"][0]["due"] == [5, 9, None]
     assert result["scenario_daily"][1]["due"] == [None, 11, None]
+
+
+def test_partial_forecast_waits_for_center_of_five_stratified_paths() -> None:
+    partial = rwkv_scheduler._RwkvForecastPartial(
+        metadata={"days": 2, "paths": 5, "cards": 5, "scenario_kind": "stratified"},
+        rows={0: {1: (5, 4, 3, 2, 1)}},
+    )
+    assert rwkv_scheduler._rwkv_partial_forecast_result(partial)["daily"] == []
+    partial.rows[0][2] = (9, 8, 7, 6, 5)
+    partial.rows[0][4] = (12, 11, 10, 9, 8)
+    result = rwkv_scheduler._rwkv_partial_forecast_result(partial)
+    assert [entry["day"] for entry in result["daily"]] == [0]
+    assert result["scenario_daily"][0]["due"] == [None, 5, 9, None, 12]
 
 
 def test_partial_forecast_job_reports_days_while_still_running(
@@ -546,10 +559,20 @@ def test_instant_scope_keeps_independent_deck_trees() -> None:
     assert scope.instant_decks == set()
 
 
+@pytest.mark.parametrize(
+    ("precompute", "refresh_interval", "candidate_refresh"),
+    [(True, 5, True), (False, 1, False)],
+)
 def test_forecast_dispatches_instant_with_history_and_scheduler_settings(
     monkeypatch: pytest.MonkeyPatch,
+    precompute: bool,
+    refresh_interval: int,
+    candidate_refresh: bool,
 ) -> None:
     day_start = 2_000_000_000
+    order = (
+        deck_config_pb2.DeckConfig.Config.REVIEW_CARD_ORDER_RETRIEVABILITY_DESCENDING
+    )
     preset = deck_config_pb2.DeckConfig(
         id=1,
         config=deck_config_pb2.DeckConfig.Config(
@@ -558,12 +581,12 @@ def test_forecast_dispatches_instant_with_history_and_scheduler_settings(
             rwkv_review_min_elapsed_secs=30,
             reviews_per_day=17,
             rwkv_review_minimum_reviews_per_day=4,
-            review_order=7,
+            review_order=order,
         ),
     )
     deck = decks_pb2.Deck(id=1, name="Study", normal=decks_pb2.Deck.Normal(config_id=1))
     legacy_config = {
-        "reviewOrder": 7,
+        "reviewOrder": order,
         "rev": {"perDay": 17},
         "new": {"perDay": 2},
         "jschoreels.rwkv": {
@@ -571,7 +594,7 @@ def test_forecast_dispatches_instant_with_history_and_scheduler_settings(
             "rwkv_review_refresh_interval": 5,
             "rwkv_review_candidate_refresh_enabled": True,
             "rwkv_review_batch_size": 64,
-            "rwkv_review_precompute_next_card": True,
+            "rwkv_review_precompute_next_card": precompute,
         },
     }
     rows = [
@@ -705,10 +728,11 @@ def test_forecast_dispatches_instant_with_history_and_scheduler_settings(
     assert call["timing_pattern_success_shares"] == [(0.5, 0.5, 0.0)]
     assert call["intervening_reviews"] == {8: 0, 7: 1}
     assert call["new_cards_ignore_review_limit"] is False
-    assert call["refresh_interval"] == 5
-    assert call["candidate_refresh_enabled"] is True
+    assert call["review_order"] == order
+    assert call["refresh_interval"] == refresh_interval
+    assert call["candidate_refresh_enabled"] is candidate_refresh
     assert call["candidate_refresh_limit"] == 64
-    assert call["precompute_next_card"] is True
+    assert call["precompute_next_card"] is precompute
     assert call["min_intervening_reviews"] == 2
     assert call["min_elapsed_secs"] == 30
     streamed: list[dict[str, object]] = []
@@ -723,8 +747,8 @@ def test_forecast_dispatches_instant_with_history_and_scheduler_settings(
     assert calls[-1]["stratified_bias_sd"] == 0.0
     assert calls[-1]["stratified_review_variance"] == 0.0
     assert "scenario_sigma" not in calls[-1]
-    assert calls[-1]["refresh_interval"] == 5
-    assert calls[-1]["candidate_refresh_enabled"] is True
+    assert calls[-1]["refresh_interval"] == refresh_interval
+    assert calls[-1]["candidate_refresh_enabled"] is candidate_refresh
     assert stratified["scenario_kind"] == "stratified"
     assert stratified["scenario_calibration"] == "insufficient_history"
     assert streamed[0]["scenario_kind"] == "stratified"
@@ -747,6 +771,47 @@ def test_forecast_dispatches_instant_with_history_and_scheduler_settings(
     assert stratified["scenario_bias_sd"] == 0.03
     assert streamed[-1]["scenario_history_days"] == 40
     assert streamed[-1]["scenario_bias_sd"] == 0.03
+    # Five and seven paths are stratified too; other counts stay independent.
+    stratified = rwkv_scheduler.forecast_rwkv_workload(
+        mw=SimpleNamespace(col=col),
+        days=1,
+        paths=5,
+        partial_progress=lambda metadata, *_: streamed.append(metadata),
+    )
+    assert calls[-1]["paths"] == 5
+    assert calls[-1]["stratified_answers"] is True
+    assert calls[-1]["stratified_scale"] == 0.8
+    assert calls[-1]["stratified_bias_sd"] == 0.03
+    assert calls[-1]["stratified_review_variance"] == 0.2
+    assert stratified["scenario_kind"] == "stratified"
+    assert stratified["scenario_history_days"] == 40
+    assert streamed[-1]["scenario_kind"] == "stratified"
+    independent = rwkv_scheduler.forecast_rwkv_workload(
+        mw=SimpleNamespace(col=col), days=1, paths=4
+    )
+    assert "stratified_answers" not in calls[-1]
+    assert "scenario_kind" not in independent
+
+    # A state change that lands after the backend forecast returned must still
+    # surface as the readable InterruptedError, not the internal signal.
+    forecast_calls = len(calls)
+
+    def require_current_until_forecast() -> None:
+        if len(calls) > forecast_calls:
+            raise rwkv_scheduler._ReviewerBackendWarmupInvalidated
+
+    @contextmanager
+    def invalidated_operation(*_args: Any, **_kwargs: Any) -> Any:
+        yield (SimpleNamespace(require_current=require_current_until_forecast), None)
+
+    monkeypatch.setattr(
+        rwkv_scheduler, "_temporary_reviewer_backend_operation", invalidated_operation
+    )
+    with pytest.raises(InterruptedError, match="invalidated by state change"):
+        rwkv_scheduler.forecast_rwkv_workload(
+            mw=SimpleNamespace(col=col), days=1, paths=3
+        )
+    assert len(calls) == forecast_calls + 1
 
 
 @pytest.fixture(autouse=True)
@@ -1206,6 +1271,20 @@ def test_instant_native_bridge_simulates_without_mutating_warm_state() -> None:
     assert sorted(path for path, _day, _values in stratified_events) == [0, 1, 2]
     for path, day, values in stratified_events:
         assert values == pytest.approx(stratified[4][path][day])
+    for path_count in (5, 7):
+        events: list[tuple[int, int, list[float]]] = []
+        wider = runtime.forecast_instant_workload(
+            **{**args, "paths": path_count},
+            stratified_answers=True,
+            day_progress=lambda path, day, values: events.append((path, day, values)),
+        )
+        assert len(wider) == 5
+        assert wider[0] == path_count
+        assert len(wider[4]) == path_count
+        assert all(len(path) == 1 for path in wider[4])
+        assert sorted(path for path, _day, _values in events) == list(range(path_count))
+        for path, day, values in events:
+            assert values == pytest.approx(wider[4][path][day])
 
     new_preset = deck_config_pb2.DeckConfig()
     new_preset.CopyFrom(preset)
@@ -1281,6 +1360,11 @@ def test_instant_native_bridge_simulates_without_mutating_warm_state() -> None:
         runtime.forecast_instant_workload(**args, scenario_sigma=0.3)
     with pytest.raises(Exception, match="stratified answers"):
         runtime.forecast_instant_workload(**args, stratified_answers=True)
+    for path_count in (4, 6):
+        with pytest.raises(Exception, match="stratified answers"):
+            runtime.forecast_instant_workload(
+                **{**args, "paths": path_count}, stratified_answers=True
+            )
     with pytest.raises(Exception, match="stratified answers"):
         runtime.forecast_instant_workload(
             **{**args, "paths": 3}, scenario_sigma=0.1, stratified_answers=True

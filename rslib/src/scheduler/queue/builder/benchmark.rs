@@ -1,8 +1,12 @@
 <<<<<<< HEAD
+<<<<<<< HEAD
 // Copyright: Anki Software, LLC and contributors
 =======
 // Copyright: Ankitects Pty Ltd and contributors
 >>>>>>> a8cf880ce2907229d2edcadcd6977d855b7954a8
+=======
+// Copyright: Anki Software, LLC and contributors
+>>>>>>> d4f47c2e4b455695ac737608f5d6565fc9171950
 // License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
 
 use std::hint::black_box;
@@ -294,7 +298,7 @@ fn benchmark_preset_resolution(col: &mut Collection, count: usize) -> Result<()>
                     }
                     let deck = &decks[&card.original_deck_id.or(card.deck_id)];
                     let config = &configs[&deck.config_id().unwrap()];
-                    presets.insert(card.id, FsrsPreset::from_deck_config(config, deck)?);
+                    presets.insert(card.id, FsrsPreset::from_deck_config(config, Some(deck))?);
                 }
                 original = presets;
             }

@@ -1,9 +1,25 @@
 <<<<<<< HEAD
+<<<<<<< HEAD
+=======
+>>>>>>> d4f47c2e4b455695ac737608f5d6565fc9171950
 # Copyright: Anki Software, LLC and contributors
 # License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
 
+from __future__ import annotations
+
+import os
+from types import SimpleNamespace
+from typing import Any
+
+import pytest
+
+from anki.utils import is_lin
 from aqt.qt import QMenu
-from aqt.utils import qtMenuShortcutWorkaround
+from aqt.utils import (
+    _available_linux_file_manager,
+    qtMenuShortcutWorkaround,
+    show_in_folder,
+)
 
 
 def test_qt_menu_shortcut_workaround_applies_to_submenus(qapp) -> None:
@@ -24,6 +40,7 @@ def test_qt_menu_shortcut_workaround_applies_to_submenus(qapp) -> None:
     assert top_action.isShortcutVisibleInContextMenu()
     assert nested_action.isShortcutVisibleInContextMenu()
 
+<<<<<<< HEAD
 =======
 # Copyright: Ankitects Pty Ltd and contributors
 # License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
@@ -44,6 +61,9 @@ from aqt.utils import _available_linux_file_manager, show_in_folder
 <<<<<<< HEAD
 def test_show_in_folder_passes_path_safely(mocker) -> None:
 =======
+=======
+
+>>>>>>> d4f47c2e4b455695ac737608f5d6565fc9171950
 @pytest.fixture(scope="module")
 def app() -> Any:
     os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -137,7 +157,10 @@ def test_tooltip_uses_available_window_when_parent_deleted(
 
 @pytest.mark.parametrize("path", ["foo.txt", 'quoted "filename".png'])
 def test_show_in_folder_passes_path_safely(mocker, path: str) -> None:
+<<<<<<< HEAD
 >>>>>>> a8cf880ce2907229d2edcadcd6977d855b7954a8
+=======
+>>>>>>> d4f47c2e4b455695ac737608f5d6565fc9171950
     mock_popen = mocker.patch("subprocess.Popen")
     proc = mock_popen.return_value
     proc.__enter__.return_value = proc
@@ -146,19 +169,26 @@ def test_show_in_folder_passes_path_safely(mocker, path: str) -> None:
     mocker.patch("aqt.mw")
 
 <<<<<<< HEAD
+<<<<<<< HEAD
     path = "foo.txt"
 =======
 >>>>>>> a8cf880ce2907229d2edcadcd6977d855b7954a8
+=======
+>>>>>>> d4f47c2e4b455695ac737608f5d6565fc9171950
     show_in_folder(path)
 
     if is_lin and not _available_linux_file_manager():
         mock_popen.assert_not_called()
     else:
 <<<<<<< HEAD
+<<<<<<< HEAD
         # Path is only passed as the last argument
 =======
         # Path is only passed as the last argument.
 >>>>>>> a8cf880ce2907229d2edcadcd6977d855b7954a8
+=======
+        # Path is only passed as the last argument.
+>>>>>>> d4f47c2e4b455695ac737608f5d6565fc9171950
         args = mock_popen.call_args.args[0]
         kwargs = mock_popen.call_args.kwargs
         assert args[-1] == path

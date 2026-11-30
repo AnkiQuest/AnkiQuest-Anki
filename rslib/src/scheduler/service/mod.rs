@@ -416,7 +416,7 @@ impl crate::services::SchedulerService for Collection {
             num_of_relearning_steps: input.num_of_relearning_steps as usize,
             health_check: input.health_check,
             include_same_day_reviews: input.include_same_day_reviews,
-            enable_scheduling_penalties: input.enable_scheduling_penalties.unwrap_or(false),
+            enable_scheduling_penalties: input.enable_scheduling_penalties,
             model_version_override: input.fsrs_version.map(health_check_model_version),
             dynamic_desired_retention_enabled: input.dynamic_desired_retention_enabled,
             dynamic_desired_retention_review_limit: input.dynamic_desired_retention_review_limit,
@@ -439,7 +439,7 @@ impl crate::services::SchedulerService for Collection {
                 current_params: &item.current_params,
                 num_of_relearning_steps: item.num_of_relearning_steps as usize,
                 include_same_day_reviews: item.include_same_day_reviews,
-                enable_scheduling_penalties: item.enable_scheduling_penalties.unwrap_or(false),
+                enable_scheduling_penalties: item.enable_scheduling_penalties,
                 model_version_override: item.fsrs_version.map(health_check_model_version),
                 dynamic_desired_retention_enabled: item.dynamic_desired_retention_enabled,
                 historical_retention: 0.9,
@@ -631,11 +631,12 @@ impl crate::services::SchedulerService for Collection {
             memory_state: None,
         }
         .next_states(&ctx);
-        let base = self.describe_next_states(&states)?;
-        let again_followup_labels =
-            self.describe_next_states(&next_followup_states(&states.again)?)?;
-        let good_followup_labels =
-            self.describe_next_states(&next_followup_states(&states.good)?)?;
+        let describe = |col: &mut Collection, states: &SchedulingStates| {
+            col.describe_next_states_with_timing(states, fsrs_learning_queues_disabled)
+        };
+        let base = describe(self, &states)?;
+        let again_followup_labels = describe(self, &next_followup_states(&states.again)?)?;
+        let good_followup_labels = describe(self, &next_followup_states(&states.good)?)?;
         Ok(generic::StringList {
             vals: vec![
                 base[0].clone(),
@@ -663,7 +664,7 @@ impl crate::services::SchedulerService for Collection {
             model_version,
             input.include_same_day_reviews,
             input.include_same_day_reviews_for_training,
-            input.enable_scheduling_penalties.unwrap_or(false),
+            input.enable_scheduling_penalties,
         )?;
         Ok(scheduler::EvaluateParamsResponse {
             log_loss: ret.log_loss,
@@ -1014,7 +1015,7 @@ impl crate::services::SchedulerService for Collection {
                 },
             );
         }
-        self.set_rwkv_stats_graph_score_entries(input.search, scores)
+        self.set_rwkv_stats_graph_score_entries(input.search, scores, input.instant_due)
     }
 
     fn set_rwkv_card_info_score(&mut self, input: RwkvCardInfoScoreRequest) -> Result<()> {
@@ -1468,7 +1469,7 @@ impl crate::services::BackendSchedulerService for Backend {
                 current_params: &input.params,
                 num_of_relearning_steps: input.num_of_relearning_steps as usize,
                 include_same_day_reviews: None,
-                enable_scheduling_penalties: false,
+                enable_scheduling_penalties: Some(false),
                 model_version_override: Some(ComputeParametersVersion::Fsrs6),
                 dynamic_desired_retention_enabled: false,
                 historical_retention: 0.9,
@@ -1527,7 +1528,7 @@ impl crate::services::BackendSchedulerService for Backend {
                 current_params: &input.params,
                 num_of_relearning_steps: input.num_of_relearning_steps as usize,
                 include_same_day_reviews: input.include_same_day_reviews,
-                enable_scheduling_penalties: input.enable_scheduling_penalties.unwrap_or(false),
+                enable_scheduling_penalties: input.enable_scheduling_penalties,
                 model_version_override: input.fsrs_version.map(health_check_model_version),
                 dynamic_desired_retention_enabled: false,
                 historical_retention: 0.9,

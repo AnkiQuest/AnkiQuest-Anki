@@ -11,7 +11,10 @@ AnkiQuest's fork of [ankitects/anki](https://github.com/ankitects/anki): upstrea
 
 This is an unofficial Anki desktop build focused on trying FSRS7 scheduling
 changes before they are available in the official Anki app.
+<<<<<<< HEAD
 >>>>>>> a8cf880ce2907229d2edcadcd6977d855b7954a8
+=======
+>>>>>>> d4f47c2e4b455695ac737608f5d6565fc9171950
 
 It is not maintained by Ankitects and should not be confused with the official
 Anki desktop app. The original upstream README is preserved in
@@ -50,16 +53,19 @@ of FSRS7 settings before committing to them:
   you want to compare against long-term review behavior only.
 - The "Allow same day review for (re)learning steps" option lets FSRS schedule
   short-term learning/relearning reviews on the same day.
-- The "Skip learning/relearning queues with FSRS/RWKV" option lets FSRS/RWKV
-  schedule review states directly instead of using the learning/relearning
-  queues.
+- **Skip learning and relearning queues with FSRS/RWKV** schedules preset steps
+  and short model intervals as timed reviews. FSRS and RWKV-Curve can schedule
+  intervals under one day when same-day reviews are enabled.
 
 ## Before You Use It
 
 <<<<<<< HEAD
+<<<<<<< HEAD
 If you'd like to try development builds of Anki but don't feel comfortable
 building the code, please see [Anki betas](https://docs.ankiweb.net/releases/betas/intro).
 =======
+=======
+>>>>>>> d4f47c2e4b455695ac737608f5d6565fc9171950
 This fork changes scheduling behavior. Before relying on it for an important
 collection, make sure you are comfortable with the experimental nature of the
 build and keep normal Anki backups.
@@ -111,7 +117,10 @@ Desired Retention's Python resolver before recomputing a card interval, so
 `Reschedule All Cards` can use the same ordered search rules as normal review.
 If Dynamic Desired Retention is not installed or does not expose the resolver,
 FSRS Helper falls back to the deck or preset desired retention.
+<<<<<<< HEAD
 >>>>>>> a8cf880ce2907229d2edcadcd6977d855b7954a8
+=======
+>>>>>>> d4f47c2e4b455695ac737608f5d6565fc9171950
 
 ## License
 

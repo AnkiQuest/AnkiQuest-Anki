@@ -1,8 +1,12 @@
 <<<<<<< HEAD
+<<<<<<< HEAD
 # Copyright: Anki Software, LLC and contributors
 =======
 # Copyright: Ankitects Pty Ltd and contributors
 >>>>>>> a8cf880ce2907229d2edcadcd6977d855b7954a8
+=======
+# Copyright: Anki Software, LLC and contributors
+>>>>>>> d4f47c2e4b455695ac737608f5d6565fc9171950
 # License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
 
 from __future__ import annotations
@@ -10,16 +14,24 @@ from __future__ import annotations
 import os
 from pathlib import Path
 <<<<<<< HEAD
+<<<<<<< HEAD
 from typing import Any, Callable
 from unittest.mock import MagicMock, patch
 =======
 from unittest.mock import patch
 >>>>>>> a8cf880ce2907229d2edcadcd6977d855b7954a8
+=======
+from typing import Any, Callable
+from unittest.mock import MagicMock, patch
+>>>>>>> d4f47c2e4b455695ac737608f5d6565fc9171950
 
 import pytest
 
 import aqt
 <<<<<<< HEAD
+<<<<<<< HEAD
+=======
+>>>>>>> d4f47c2e4b455695ac737608f5d6565fc9171950
 from aqt.profiles import ProfileManager, VideoDriver
 
 
@@ -35,9 +47,12 @@ def get_fake_app_class(on_init: Callable) -> type[FakeApp]:
             on_init()
 
     return FakeAppSub
+<<<<<<< HEAD
 =======
 from aqt.profiles import ProfileManager
 >>>>>>> a8cf880ce2907229d2edcadcd6977d855b7954a8
+=======
+>>>>>>> d4f47c2e4b455695ac737608f5d6565fc9171950
 
 
 @patch.dict(os.environ)
@@ -47,6 +62,10 @@ def test_ui_scale_is_applied_before_app_is_created(
     # Qt reads QT_SCALE_FACTOR when the app is constructed, so setting it
     # afterwards has no effect (#5676)
 <<<<<<< HEAD
+<<<<<<< HEAD
+=======
+    monkeypatch.delenv("QT_SCALE_FACTOR", raising=False)
+>>>>>>> d4f47c2e4b455695ac737608f5d6565fc9171950
     monkeypatch.setattr(ProfileManager, "uiScale", lambda self: 2.0)
     seen: list[str | None] = []
     fake_app_class = get_fake_app_class(
@@ -54,6 +73,7 @@ def test_ui_scale_is_applied_before_app_is_created(
     )
     monkeypatch.setattr(aqt, "AnkiApp", fake_app_class)
     monkeypatch.setattr(aqt, "setupGL", MagicMock())
+<<<<<<< HEAD
 =======
     monkeypatch.delenv("QT_SCALE_FACTOR", raising=False)
     monkeypatch.setattr(ProfileManager, "uiScale", lambda self: 2.0)
@@ -69,11 +89,16 @@ def test_ui_scale_is_applied_before_app_is_created(
 
     monkeypatch.setattr(aqt, "AnkiApp", FakeApp)
 >>>>>>> a8cf880ce2907229d2edcadcd6977d855b7954a8
+=======
+>>>>>>> d4f47c2e4b455695ac737608f5d6565fc9171950
 
     aqt._run(["anki", "-b", str(tmp_path)], exec=False)
 
     assert seen == ["2.0"]
 <<<<<<< HEAD
+<<<<<<< HEAD
+=======
+>>>>>>> d4f47c2e4b455695ac737608f5d6565fc9171950
 
 
 @pytest.mark.parametrize(
@@ -107,5 +132,8 @@ def test_run_applies_video_driver_before_app_is_created(
     aqt._run(["anki", "-b", str(tmp_path), *extra_args], exec=False)
 
     assert events == [("setupGL", expected_driver), ("app created", None)]
+<<<<<<< HEAD
 =======
 >>>>>>> a8cf880ce2907229d2edcadcd6977d855b7954a8
+=======
+>>>>>>> d4f47c2e4b455695ac737608f5d6565fc9171950

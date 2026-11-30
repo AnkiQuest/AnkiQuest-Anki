@@ -1,8 +1,12 @@
 <<<<<<< HEAD
+<<<<<<< HEAD
 // Copyright: Anki Software, LLC and contributors
 =======
 // Copyright: Ankitects Pty Ltd and contributors
 >>>>>>> a8cf880ce2907229d2edcadcd6977d855b7954a8
+=======
+// Copyright: Anki Software, LLC and contributors
+>>>>>>> d4f47c2e4b455695ac737608f5d6565fc9171950
 // License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
 
 use std::borrow::Cow;
@@ -33,7 +37,7 @@ use rusqlite::MAIN_DB;
 use crate::card::CardType;
 use crate::rwkv::answer_time as answer_time_items;
 use crate::rwkv::answer_time::set_answer_time_elapsed;
-use crate::rwkv::answer_time::ANSWER_TIME_FORMAT_VERSION;
+use crate::rwkv::answer_time::ANSWER_TIME_FORMAT_VERSIONS;
 use crate::scheduler::rwkv::relative_overdueness;
 
 #[path = "architecture.rs"]
@@ -47,6 +51,8 @@ mod instant_forecast_queue;
 mod instant_forecast_sampling;
 #[path = "instant_workload_forecast.rs"]
 mod instant_workload_forecast;
+#[path = "lowrank.rs"]
+mod lowrank;
 #[cfg(test)]
 #[path = "model_bench.rs"]
 mod model_bench;
@@ -56,6 +62,7 @@ mod precision;
 mod workload_comparison;
 #[path = "workload_forecast.rs"]
 mod workload_forecast;
+pub use lowrank::RankSchedule;
 pub use precision::StatePrecision;
 #[cfg(test)]
 #[path = "collection_benchmark.rs"]
@@ -744,7 +751,8 @@ impl RwkvInference {
             max_interval_days,
             precision,
         );
-        engine.answer_time_head = AnswerTimeHead::load_beside(&path)?.map(Arc::new);
+        let inputs = answer_time_inputs(engine.model.layer_plan);
+        engine.answer_time_head = AnswerTimeHead::load_beside(&path, inputs)?.map(Arc::new);
         Ok(engine)
     }
 
@@ -757,6 +765,13 @@ impl RwkvInference {
     /// smaller instant-only model, SM101), 2 for the other small models.
     pub fn card_layers(&self) -> usize {
         self.model.card_layers()
+    }
+
+    /// Layer counts per stream (card, deck, note, preset, user) of the
+    /// loaded checkpoint: its layer plan (the engine's, the tiny model's or
+    /// the six-layer Tiny (SM130)'s).
+    pub fn module_layers(&self) -> [usize; 5] {
+        self.model.layer_plan.module_layers
     }
 
     /// Predicts the answer time of each query from the frozen trunk and the
@@ -789,7 +804,7 @@ impl RwkvInference {
                 ));
             }
             let elapsed = elapsed_days(&request.input, elapsed_seconds(&request.input));
-            if elapsed < 1 {
+            if elapsed < head.min_elapsed_days() {
                 out.push(None);
                 continue;
             }
@@ -801,6 +816,171 @@ impl RwkvInference {
             out.push(Some(head.predict(&frozen, &explicit, button_probabilities)));
         }
         Ok(out)
+    }
+
+    /// An independent copy that shares the model and its answer-time head
+    /// but no state, for [`Self::fit_answer_time_recalibration`]; `None`
+    /// without the head.
+    pub(crate) fn answer_time_recalibration_worker(&self) -> Option<Self> {
+        self.answer_time_head
+            .is_some()
+            .then(|| self.workload_worker(FeatureState::default(), HashMap::new()))
+    }
+
+    /// Fits the rolling recalibration of the timed answer-time
+    /// probabilities (SM175) for `today`'s 7-day block from the whole
+    /// canonical history `reviews` (the warm-up rows, in order). The history
+    /// is replayed on a private state: the head's raw prediction is taken
+    /// before each time-labelled review of the fit window (a recorded time
+    /// and a query the head predicts, so not a card's first review), exactly
+    /// as Card Info queries it, then the review advances the state.
+    /// `None` without the head or while fewer than 1,000 time-labelled
+    /// reviews precede today's block (the raw model is used). The resident
+    /// state is never touched.
+    pub(crate) fn fit_answer_time_recalibration(
+        &self,
+        reviews: &[ReviewInput],
+        today: i64,
+    ) -> io::Result<Option<crate::rwkv::AnswerTimeRecalibration>> {
+        use crate::rwkv::answer_time_recal as recal;
+        let Some((rows, window, cap)) = self.answer_time_recal_rows(reviews, today)? else {
+            return Ok(None);
+        };
+        let fit_window = recal::AnswerTimeRecalWindow {
+            fit: 0..rows.len(),
+            ..window
+        };
+        Ok(Some(recal::AnswerTimeRecalibration::fit(
+            &rows,
+            &fit_window,
+            cap,
+            recal::ANSWER_TIME_RECAL_SHIPPED,
+        )))
+    }
+
+    /// The fit rows of [`Self::fit_answer_time_recalibration`] (the head's
+    /// raw events before each time-labelled review of the window), the
+    /// window and the user's cap.
+    #[allow(clippy::type_complexity)]
+    pub(crate) fn answer_time_recal_rows(
+        &self,
+        reviews: &[ReviewInput],
+        today: i64,
+    ) -> io::Result<
+        Option<(
+            Vec<crate::rwkv::answer_time_recal::TimedRow>,
+            crate::rwkv::answer_time_recal::AnswerTimeRecalWindow,
+            i64,
+        )>,
+    > {
+        use crate::rwkv::answer_time_recal as recal;
+        let Some(head) = self.answer_time_head.clone() else {
+            return Ok(None);
+        };
+        let min_elapsed = head.min_elapsed_days();
+        // A card's first review (its learning start) has no time label.
+        let mut seen = HashSet::new();
+        let mut labelled = Vec::new();
+        for (index, input) in reviews.iter().enumerate() {
+            let first_review = seen.insert(input.card_id) || input.card_type == Some(0);
+            if !first_review
+                && input.ease.is_some_and(|ease| (1..=4).contains(&ease))
+                && input.duration_millis.is_some_and(|duration| duration > 0)
+                && input.day_offset.is_some()
+                && answer_time_query_elapsed_days(input) >= min_elapsed
+            {
+                labelled.push(index);
+            }
+        }
+        let days: Vec<i64> = labelled
+            .iter()
+            .map(|&index| reviews[index].day_offset.unwrap_or_default())
+            .collect();
+        if !days.windows(2).all(|pair| pair[0] <= pair[1]) {
+            return Ok(None);
+        }
+        let config = recal::ANSWER_TIME_RECAL_SHIPPED;
+        let Some(window) = recal::answer_time_recal_window(&days, today, config) else {
+            return Ok(None);
+        };
+        // The user's cap from every recorded time before the block.
+        let cap = recal::answer_time_user_cap_millis(
+            reviews
+                .iter()
+                .filter(|input| {
+                    input
+                        .day_offset
+                        .is_some_and(|day| day < window.block_start_day)
+                })
+                .filter_map(|input| input.duration_millis),
+        );
+        let first = labelled[window.fit.start];
+        let last = labelled[window.fit.end - 1];
+        let mut worker = self.workload_worker(FeatureState::default(), HashMap::new());
+        let mut history = answer_time_items::AnswerTimeHistory::new();
+        let push = |history: &mut answer_time_items::AnswerTimeHistory, input: &ReviewInput| {
+            history.push(
+                input.card_id,
+                input.ease.map_or(0, i64::from),
+                input.duration_millis.unwrap_or(0),
+            );
+        };
+        for input in &reviews[..first] {
+            push(&mut history, input);
+        }
+        worker.warm_up_reviews(reviews[..first].to_vec(), false)?;
+        let mut rows = Vec::with_capacity(window.fit.len());
+        let mut next = window.fit.start;
+        for (index, input) in reviews.iter().enumerate().take(last + 1).skip(first) {
+            if input.ease.is_none() {
+                push(&mut history, input);
+                continue;
+            }
+            let predict = next < window.fit.end && labelled[next] == index;
+            // Query features first, as the per-review warm-up assigns them.
+            let query = predict.then(|| {
+                let mut query = input.clone();
+                query.is_query = true;
+                query.ease = None;
+                query.duration_millis = None;
+                let elapsed = answer_time_query_elapsed_days(input);
+                (
+                    worker.features.features_for(&query),
+                    history.features(input.card_id, elapsed),
+                )
+            });
+            let features = worker.features.features_for(input);
+            let model = &*worker.model;
+            let view = worker.warm_up_states.state_view(input);
+            let state = view.as_ref();
+            let (time, heads) = match &query {
+                Some((query_features, explicit)) => {
+                    let (time, heads) = rayon::join(
+                        || {
+                            let (frozen, buttons) = model.answer_time_inputs(query_features, state);
+                            head.predict(&frozen, explicit, buttons)
+                        },
+                        || model.review(&features, state),
+                    );
+                    (Some(time), heads)
+                }
+                None => (None, model.review(&features, state)),
+            };
+            if let Some(time) = time {
+                rows.push(recal::TimedRow {
+                    day: input.day_offset.unwrap_or_default(),
+                    grade: input.ease.unwrap_or(1) - 1,
+                    duration_millis: input.duration_millis.unwrap_or(0),
+                    raw: recal::TimedEvents::from_prediction(&time),
+                });
+                next += 1;
+            }
+            worker.features.store_review(input);
+            worker.warm_up_states.store(input, heads.next_state);
+            push(&mut history, input);
+        }
+        debug_assert_eq!(rows.len(), window.fit.len());
+        Ok(Some((rows, window, cap)))
     }
 
     /// Feeds the checkpoint leak-free inputs: the missing note, deck and
@@ -819,10 +999,11 @@ impl RwkvInference {
         max_interval_days: u32,
         precision: StatePrecision,
     ) -> Self {
-        let (card_precision, note_precision) = match precision {
-            StatePrecision::Int4CardsInt8Notes => (StatePrecision::Int4, StatePrecision::Int8),
-            precision => (precision, precision),
-        };
+        // The default low-rank policy picks its factor width by the model's
+        // size (its card layers): int8 for Tiny, int6 for Small and Big.
+        let (card_precision, note_precision) = precision
+            .for_card_layers(model.card_layers())
+            .module_precisions();
         model.modules[0].precision = card_precision;
         model.modules[2].precision = note_precision;
         Self {
@@ -3645,6 +3826,16 @@ fn elapsed_seconds(input: &ReviewInput) -> i64 {
         .unwrap_or(-1)
 }
 
+/// The elapsed days of the query before a history review, as the
+/// answer-time head reads them (negative for a card's first review).
+fn answer_time_query_elapsed_days(input: &ReviewInput) -> i64 {
+    let mut query = input.clone();
+    query.is_query = true;
+    query.ease = None;
+    query.duration_millis = None;
+    elapsed_days(&query, elapsed_seconds(&query))
+}
+
 fn elapsed_days(input: &ReviewInput, elapsed_seconds: i64) -> i64 {
     if creation_elapsed_is_query_only(input) {
         return -1;
@@ -3662,10 +3853,13 @@ fn creation_elapsed_is_query_only(input: &ReviewInput) -> bool {
     !input.is_query && input.ease.is_some() && input.card_type == Some(0)
 }
 
+/// A negative revlog time (a past clock jump) counts as 0 ms, as Anki's
+/// database check does; `ln(10 + x)` is NaN below -10 ms and would poison
+/// the state.
 fn scaled_duration(input: &ReviewInput) -> f32 {
     input
         .duration_millis
-        .map_or(0.0, |millis| scale_duration(millis as f32))
+        .map_or(0.0, |millis| scale_duration(millis.max(0) as f32))
 }
 
 fn scale_elapsed_days(x: i64) -> f32 {
@@ -3709,11 +3903,11 @@ fn scale_state(x: i64) -> f32 {
 }
 
 fn scale_day_offset_diff(x: i64) -> f32 {
-    (std::f32::consts::E + x as f32).ln().ln()
+    (std::f32::consts::E + x.max(-1) as f32).ln().ln()
 }
 
 fn log_elapsed(x: i64) -> f32 {
-    if x == -1 {
+    if x <= -1 {
         0.0
     } else {
         (1.0 + 1e-5 + x as f32).ln()
@@ -4118,22 +4312,28 @@ impl Default for ReviewRetrievabilityScratch {
     }
 }
 
-/// The tiny model is the small architecture without the card's second
-/// layer: its weights hold no `rwkv_modules.0.blocks.1.` tensor at all. Any
-/// other checkpoint keeps the engine's layers (a partly missing layer fails
-/// to load as before).
+/// The small engine's plan whose layer counts the weights hold: the tiny
+/// model has no `rwkv_modules.0.blocks.1.` tensor at all (one card layer),
+/// the six-layer Tiny (SM130) also lacks the trailing deck, preset and user
+/// layers. A layer counts when any tensor of it is present. Any other
+/// checkpoint keeps the engine's layers (a partly missing layer fails to
+/// load as before), and the big engine always does.
 fn layer_plan_for(weights: &WeightMap) -> LayerPlan {
-    let card_second_layer = "rwkv_modules.0.blocks.1.";
-    if SMALL_MODEL
-        && !weights
-            .tensors
-            .keys()
-            .any(|name| name.starts_with(card_second_layer))
-    {
-        TINY_LAYER_PLAN
-    } else {
-        ENGINE_LAYER_PLAN
+    if !SMALL_MODEL {
+        return ENGINE_LAYER_PLAN;
     }
+    let layers: [usize; 5] = std::array::from_fn(|module_id| {
+        (0..MODULE_LAYERS[module_id])
+            .take_while(|layer_id| {
+                let prefix = format!("rwkv_modules.{module_id}.blocks.{layer_id}.");
+                weights.tensors.keys().any(|name| name.starts_with(&prefix))
+            })
+            .count()
+    });
+    SMALL_LAYER_PLANS
+        .into_iter()
+        .find(|plan| plan.module_layers == layers)
+        .unwrap_or(ENGINE_LAYER_PLAN)
 }
 
 impl SrsModel {
@@ -4474,7 +4674,7 @@ impl SrsModel {
         ];
         let decoded: Vec<_> = states
             .iter()
-            .map(|state| state.map(ModuleState::decoded))
+            .map(|state| state.and_then(ModuleState::decoded_or_fresh))
             .collect();
         let mut x = x;
         let mut v0 = [const { Vec::new() }; 5];
@@ -4483,8 +4683,12 @@ impl SrsModel {
             let previous = decoded[module_id]
                 .as_ref()
                 .and_then(|state| state.layers.get(layer_id));
-            let (out, value, layer_state) =
-                self.modules[module_id].layers[layer_id].run(&x, &v0[module_id], previous);
+            let (out, value, layer_state) = self.modules[module_id].layers[layer_id].run(
+                &x,
+                &v0[module_id],
+                previous,
+                self.modules[module_id].precision,
+            );
             x = out;
             v0[module_id] = value;
             next[module_id].push(layer_state);
@@ -4528,9 +4732,10 @@ impl SrsModel {
 
     /// The answer-time head's frozen inputs at a query and the instant head's
     /// grade probabilities. Runs the same trunk as [`Self::review_features`]
-    /// and keeps the residual after the input encoder and after each layer
-    /// round, layer-normalised without affine parameters, then the instant
-    /// head's hidden layer.
+    /// and keeps the residual after the input encoder and after each schedule
+    /// unit (a layer round of the small models' interleaved schedule, a
+    /// stream of the big models' sequential one), layer-normalised without
+    /// affine parameters, then the instant head's hidden layer.
     fn answer_time_inputs(&self, features: &[f32], state: SrsStateRef<'_>) -> (Vec<f32>, [f32; 4]) {
         let unit = Norm {
             groups: 1,
@@ -4539,7 +4744,7 @@ impl SrsModel {
             weight: vec![1.0; D_MODEL],
             bias: vec![0.0; D_MODEL],
         };
-        let mut out = Vec::with_capacity(AnswerTimeHead::FROZEN);
+        let mut out = Vec::with_capacity(answer_time_frozen(self.layer_plan));
         let mut x = self.feature_mlp(features);
         out.extend(unit.apply(&x));
         let states = [
@@ -4551,7 +4756,7 @@ impl SrsModel {
         ];
         let decoded: Vec<_> = states
             .iter()
-            .map(|state| state.map(ModuleState::decoded))
+            .map(|state| state.and_then(ModuleState::decoded_or_fresh))
             .collect();
         let mut v0 = [const { Vec::new() }; 5];
         let steps = self.layer_plan.steps;
@@ -4559,11 +4764,16 @@ impl SrsModel {
             let previous = decoded[module_id]
                 .as_ref()
                 .and_then(|state| state.layers.get(layer_id));
-            let (next, value, _) =
-                self.modules[module_id].layers[layer_id].run(&x, &v0[module_id], previous);
+            // The stored state is discarded: no state rounding.
+            let (next, value, _) = self.modules[module_id].layers[layer_id].run(
+                &x,
+                &v0[module_id],
+                previous,
+                StatePrecision::F32,
+            );
             x = next;
             v0[module_id] = value;
-            if index + 1 == steps.len() || steps[index + 1].1 != layer_id {
+            if answer_time_unit_ends(steps, index) {
                 out.extend(unit.apply(&x));
             }
         }
@@ -4628,49 +4838,78 @@ impl SrsModel {
 /// affine parameters), the instant head's hidden layer, and the history
 /// features.
 struct AnswerTimeHead {
+    /// Frozen inputs plus history features: 474 for the small and tiny
+    /// plans, 346 for the six-layer Tiny (SM130), 1,306 for the big engine
+    /// (see [`answer_time_inputs`]).
+    inputs: usize,
     hidden: Linear,
     out: Linear,
+    /// Format 2 heads (trained on show-time inputs with same-day reviews
+    /// included) answer every query but a card's first review; format 1
+    /// heads only queries on a later day than the card's previous review.
+    same_day: bool,
 }
 
 impl AnswerTimeHead {
-    const FROZEN: usize = (ANSWER_TIME_ROUNDS + 1) * D_MODEL + HEAD_DIM;
-    const INPUTS: usize = Self::FROZEN + answer_time_items::ANSWER_TIME_FEATURES;
+    /// The frozen inputs and the input count of the engine's own plan (the
+    /// tests' reference widths; each engine compiles only some of the tests).
+    #[cfg(test)]
+    #[allow(dead_code)]
+    const FROZEN: usize = answer_time_frozen(ENGINE_LAYER_PLAN);
+    #[cfg(test)]
+    #[allow(dead_code)]
+    const INPUTS: usize = answer_time_inputs(ENGINE_LAYER_PLAN);
 
-    /// Loads `time_head.f32.bin` (or `time_head.int8.bin` beside INT8
-    /// weights) from the folder of the weights; `None` when the folder has
-    /// none or the engine is not the small one.
-    fn load_beside(weights: &Path) -> io::Result<Option<Self>> {
-        if !SMALL_MODEL {
+    /// Loads the head beside the weights: `<weights file name without
+    /// .bin>.time_head.f32.bin` (the show-time big model (SM91s2)'s weights
+    /// file has no folder of its own), else `time_head.f32.bin` in the folder
+    /// of the weights; `.int8.bin` instead beside INT8 weights. `None` when
+    /// neither exists. A head must take `inputs` values, the count of the
+    /// model it sits beside (a head of another layer plan is refused).
+    fn load_beside(weights: &Path, inputs: usize) -> io::Result<Option<Self>> {
+        let Some(name) = weights.file_name().and_then(|name| name.to_str()) else {
             return Ok(None);
+        };
+        let format = if name.contains("int8") { "int8" } else { "f32" };
+        let stem = name.strip_suffix(".bin").unwrap_or(name);
+        for candidate in [
+            format!("{stem}.time_head.{format}.bin"),
+            format!("time_head.{format}.bin"),
+        ] {
+            let path = weights.with_file_name(candidate);
+            if path.is_file() {
+                let head = Self::load(&path)?;
+                if head.inputs != inputs {
+                    return Err(io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        format!(
+                            "RWKV answer-time head takes {} inputs, its model gives {inputs}",
+                            head.inputs
+                        ),
+                    ));
+                }
+                return Ok(Some(head));
+            }
         }
-        let int8 = weights
-            .file_name()
-            .and_then(|name| name.to_str())
-            .is_some_and(|name| name.contains("int8"));
-        let path = weights.with_file_name(if int8 {
-            "time_head.int8.bin"
-        } else {
-            "time_head.f32.bin"
-        });
-        if !path.is_file() {
-            return Ok(None);
-        }
-        Self::load(&path).map(Some)
+        Ok(None)
     }
 
     fn load(path: &PathBuf) -> io::Result<Self> {
         let weights = WeightMap::load(path)?;
         let version = weights.tensor("time_head.format_version", &[1])?.values[0];
-        if version != ANSWER_TIME_FORMAT_VERSION {
+        if !ANSWER_TIME_FORMAT_VERSIONS.contains(&version) {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidData,
                 format!("unsupported RWKV answer-time head format {version}"),
             ));
         }
-        let hidden = weights
+        let (hidden, inputs) = weights
             .tensors
             .get("time_mlps.0.hidden.weight")
-            .map(|tensor| tensor.shape[0])
+            .and_then(|tensor| match tensor.shape[..] {
+                [hidden, inputs] => Some((hidden, inputs)),
+                _ => None,
+            })
             .ok_or_else(|| {
                 io::Error::new(
                     io::ErrorKind::InvalidData,
@@ -4678,18 +4917,29 @@ impl AnswerTimeHead {
                 )
             })?;
         Ok(Self {
-            hidden: weights.linear("time_mlps.0.hidden", Self::INPUTS, hidden, true)?,
+            inputs,
+            hidden: weights.linear("time_mlps.0.hidden", inputs, hidden, true)?,
             out: weights.linear(
                 "time_mlps.0.out",
                 hidden,
                 4 * answer_time_items::ANSWER_TIME_BINS,
                 true,
             )?,
+            same_day: version >= 2.0,
         })
     }
 
+    /// The smallest elapsed days of a query this head predicts.
+    fn min_elapsed_days(&self) -> i64 {
+        if self.same_day {
+            0
+        } else {
+            1
+        }
+    }
+
     fn logits(&self, frozen: &[f32], explicit: &[f32]) -> Vec<f32> {
-        let mut inputs = Vec::with_capacity(Self::INPUTS);
+        let mut inputs = Vec::with_capacity(self.inputs);
         inputs.extend_from_slice(frozen);
         inputs.extend_from_slice(explicit);
         let mut hidden = self.hidden.apply(&inputs);
@@ -4707,23 +4957,58 @@ impl AnswerTimeHead {
     }
 }
 
-/// Layer rounds of the interleaved schedule (the small model: 4). A round
-/// ends where the next step starts another layer index.
-const ANSWER_TIME_ROUNDS: usize = layer_rounds(LAYER_STEPS);
-// The tiny model drops one step of round 2, not a round: an answer-time head
-// beside it would read the same number of residuals.
-const _: () = assert!(!SMALL_MODEL || layer_rounds(TINY_LAYER_STEPS) == ANSWER_TIME_ROUNDS);
+/// Whether step `index` ends a unit of the schedule, where the answer-time
+/// head reads the residual: a layer round of the small models' interleaved
+/// schedule (the next step starts another layer index), a stream of the big
+/// models' sequential one (the next step starts another module).
+const fn answer_time_unit_ends(steps: &[(usize, usize)], index: usize) -> bool {
+    if index + 1 == steps.len() {
+        return true;
+    }
+    if SMALL_MODEL {
+        steps[index + 1].1 != steps[index].1
+    } else {
+        steps[index + 1].0 != steps[index].0
+    }
+}
 
-const fn layer_rounds(steps: &[(usize, usize)]) -> usize {
-    let mut rounds = 0;
+const fn answer_time_units(steps: &[(usize, usize)]) -> usize {
+    let mut units = 0;
     let mut index = 0;
     while index < steps.len() {
-        if index + 1 == steps.len() || steps[index + 1].1 != steps[index].1 {
-            rounds += 1;
+        if answer_time_unit_ends(steps, index) {
+            units += 1;
         }
         index += 1;
     }
-    rounds
+    units
+}
+
+/// Schedule units the answer-time head reads after: 4 layer rounds in the
+/// small model, 5 streams in the big one.
+const ANSWER_TIME_UNITS: usize = answer_time_units(LAYER_STEPS);
+// The tiny model drops one step of round 2, not a round: an answer-time head
+// beside it reads the same number of residuals.
+const _: () = assert!(!SMALL_MODEL || answer_time_units(TINY_LAYER_STEPS) == ANSWER_TIME_UNITS);
+const _: () = assert!(ANSWER_TIME_UNITS == if SMALL_MODEL { 4 } else { 5 });
+// The six-layer Tiny (SM130) keeps 2 layer rounds: its heads take 346
+// inputs (3 x 64 residuals, the 128-wide instant hidden layer, 26 history
+// features) instead of 474.
+const _: () = assert!(!SMALL_MODEL || answer_time_units(SIX_LAYER_STEPS) == 2);
+const _: () = assert!(!SMALL_MODEL || answer_time_inputs(SIX_LAYER_PLAN) == 346);
+const _: () = assert!(!SMALL_MODEL || answer_time_inputs(TINY_LAYER_PLAN) == 474);
+
+/// The answer-time head's frozen inputs on a plan: the residual after the
+/// input encoder and after each schedule unit, then the instant head's
+/// hidden layer.
+const fn answer_time_frozen(plan: LayerPlan) -> usize {
+    (answer_time_units(plan.steps) + 1) * D_MODEL + HEAD_DIM
+}
+
+/// The answer-time head's input count on a plan: the frozen inputs and the
+/// history features.
+const fn answer_time_inputs(plan: LayerPlan) -> usize {
+    answer_time_frozen(plan) + answer_time_items::ANSWER_TIME_FEATURES
 }
 
 struct ReviewHeads {
@@ -5690,7 +5975,7 @@ fn read_file_module_state(input: &mut impl io::Read, layers: usize) -> io::Resul
     let mut bytes = vec![0; len as usize];
     input.read_exact(&mut bytes)?;
     let state = deserialize_module_state(Some(&bytes))?.ok_or_else(damaged)?;
-    let decoded = state.decoded();
+    let decoded = state.try_decoded()?;
     let shape_ok = decoded.layers.len() == layers
         && decoded.layers.iter().all(|layer| {
             layer.time.as_ref().is_some_and(|time| {
@@ -6945,10 +7230,14 @@ impl RwkvLayer {
         input: &[f32],
         v0: &[f32],
         state: Option<&LayerState>,
+        precision: StatePrecision,
     ) -> (Vec<f32>, Vec<f32>, LayerState) {
-        let (x, v0, time_state) =
-            self.time_mixer
-                .run(input, v0, state.and_then(|state| state.time.as_ref()));
+        let (x, v0, time_state) = self.time_mixer.run(
+            input,
+            v0,
+            state.and_then(|state| state.time.as_ref()),
+            precision,
+        );
         let (x, channel_shift) = match &self.channel_mixer {
             Some(mixer) => {
                 let (x, shift) =
@@ -7130,6 +7419,13 @@ impl<'a> IntoIterator for &'a SharedStateMap {
 }
 
 impl SharedStateMap {
+    fn get(&self, id: &i64) -> Option<&ModuleState> {
+        self.0.get(id).map(|state| &**state)
+    }
+    #[cfg(test)]
+    fn get_mut(&mut self, id: &i64) -> Option<&mut ModuleState> {
+        self.0.get_mut(id).map(Arc::make_mut)
+    }
     #[cfg(test)]
     fn is_empty(&self) -> bool {
         self.0.is_empty()
@@ -7320,6 +7616,7 @@ impl TimeMixer {
         input: &[f32],
         v0: &[f32],
         state: Option<&TimeState>,
+        precision: StatePrecision,
     ) -> (Vec<f32>, Vec<f32>, TimeState) {
         #[cfg(test)]
         let profile_started = rwkv_warmup_profile_start();
@@ -7344,7 +7641,7 @@ impl TimeMixer {
             &parts.k_deformed,
         );
 
-        let (out, next_matrix) = single_timestep(
+        let (out, mut next_matrix) = single_timestep(
             &parts.r,
             &parts.k,
             &parts.v,
@@ -7354,6 +7651,19 @@ impl TimeMixer {
             state_matrix,
         );
         let out = self.mix_output(&parts, out, input);
+        // The answer's output used the float update; a low-rank state is
+        // factored here, where the previous factors and the value vector are
+        // at hand (other formats round when the module state is compacted).
+        let mut packed_matrix = None;
+        if precision.is_lowrank() {
+            packed_matrix = state.and_then(|state| state.packed_matrix.clone());
+            precision.round_written_matrix(
+                &mut next_matrix,
+                &mut packed_matrix,
+                state_matrix,
+                &parts.v,
+            );
+        }
 
         let output = (
             out,
@@ -7361,7 +7671,7 @@ impl TimeMixer {
             TimeState {
                 x_shift: x,
                 matrix: next_matrix,
-                packed_matrix: None,
+                packed_matrix,
             },
         );
         #[cfg(test)]
@@ -8443,12 +8753,8 @@ unsafe fn linear_apply_row_neon(input: &[f32], weights: &[f32], out: &mut [f32])
     }
 }
 
-/// Exact four-row linear projection microkernel for AArch64 NEON machines.
-///
-/// Each output accumulator still visits input columns in ascending order and
-/// skips zero scales, matching `Linear::apply_into()`. Four rows share each
-/// weight load while retaining the column-major loop order, so input scales
-/// are loaded only once per projection column.
+/// Accumulate four rows in registers. Each output visits its input columns in
+/// ascending order with the same fused multiply-adds as the single-row path.
 #[cfg(target_arch = "aarch64")]
 unsafe fn linear_apply_block_neon(
     inputs: &[f32],
@@ -8458,162 +8764,92 @@ unsafe fn linear_apply_block_neon(
     input: usize,
     output: usize,
 ) {
-    use std::arch::aarch64::*;
-
-    let tiled_rows = rows / 4 * 4;
-    for row_base in (0..tiled_rows).step_by(4) {
-        for column in 0..input {
-            let scale0 = *inputs.get_unchecked(row_base * input + column);
-            let scale1 = *inputs.get_unchecked((row_base + 1) * input + column);
-            let scale2 = *inputs.get_unchecked((row_base + 2) * input + column);
-            let scale3 = *inputs.get_unchecked((row_base + 3) * input + column);
-            if scale0 == 0.0 && scale1 == 0.0 && scale2 == 0.0 && scale3 == 0.0 {
-                continue;
-            }
-
-            let weight_column = weights.as_ptr().add(column * output);
-            let mut output_offset = 0;
-            while output_offset + 16 <= output {
-                let weights = [
-                    vld1q_f32(weight_column.add(output_offset)),
-                    vld1q_f32(weight_column.add(output_offset + 4)),
-                    vld1q_f32(weight_column.add(output_offset + 8)),
-                    vld1q_f32(weight_column.add(output_offset + 12)),
-                ];
-                if scale0 != 0.0 {
-                    add_scaled_16_neon(
-                        outs.as_mut_ptr().add(row_base * output + output_offset),
-                        weights,
-                        scale0,
-                    );
-                }
-                if scale1 != 0.0 {
-                    add_scaled_16_neon(
-                        outs.as_mut_ptr()
-                            .add((row_base + 1) * output + output_offset),
-                        weights,
-                        scale1,
-                    );
-                }
-                if scale2 != 0.0 {
-                    add_scaled_16_neon(
-                        outs.as_mut_ptr()
-                            .add((row_base + 2) * output + output_offset),
-                        weights,
-                        scale2,
-                    );
-                }
-                if scale3 != 0.0 {
-                    add_scaled_16_neon(
-                        outs.as_mut_ptr()
-                            .add((row_base + 3) * output + output_offset),
-                        weights,
-                        scale3,
-                    );
-                }
-                output_offset += 16;
-            }
-            while output_offset + 4 <= output {
-                let weight = vld1q_f32(weight_column.add(output_offset));
-                if scale0 != 0.0 {
-                    add_scaled_4_neon(
-                        outs.as_mut_ptr().add(row_base * output + output_offset),
-                        weight,
-                        scale0,
-                    );
-                }
-                if scale1 != 0.0 {
-                    add_scaled_4_neon(
-                        outs.as_mut_ptr()
-                            .add((row_base + 1) * output + output_offset),
-                        weight,
-                        scale1,
-                    );
-                }
-                if scale2 != 0.0 {
-                    add_scaled_4_neon(
-                        outs.as_mut_ptr()
-                            .add((row_base + 2) * output + output_offset),
-                        weight,
-                        scale2,
-                    );
-                }
-                if scale3 != 0.0 {
-                    add_scaled_4_neon(
-                        outs.as_mut_ptr()
-                            .add((row_base + 3) * output + output_offset),
-                        weight,
-                        scale3,
-                    );
-                }
-                output_offset += 4;
-            }
-            while output_offset < output {
-                let weight = *weight_column.add(output_offset);
-                if scale0 != 0.0 {
-                    *outs.get_unchecked_mut(row_base * output + output_offset) += weight * scale0;
-                }
-                if scale1 != 0.0 {
-                    *outs.get_unchecked_mut((row_base + 1) * output + output_offset) +=
-                        weight * scale1;
-                }
-                if scale2 != 0.0 {
-                    *outs.get_unchecked_mut((row_base + 2) * output + output_offset) +=
-                        weight * scale2;
-                }
-                if scale3 != 0.0 {
-                    *outs.get_unchecked_mut((row_base + 3) * output + output_offset) +=
-                        weight * scale3;
-                }
-                output_offset += 1;
-            }
+    let full_rows = rows / 4 * 4;
+    for row in (0..full_rows).step_by(4) {
+        let block = &inputs[row * input..(row + 4) * input];
+        let out = &mut outs[row * output..(row + 4) * output];
+        // One scan covers every output tile. Both signs of zero must still
+        // skip the multiplication, as they do in apply_into().
+        if block.contains(&0.0) {
+            linear_apply_four_rows_neon::<true>(block, weights, out, input, output);
+        } else {
+            linear_apply_four_rows_neon::<false>(block, weights, out, input, output);
         }
     }
+    for row in full_rows..rows {
+        linear_apply_row_neon(
+            &inputs[row * input..(row + 1) * input],
+            weights,
+            &mut outs[row * output..(row + 1) * output],
+        );
+    }
+}
 
-    for row in tiled_rows..rows {
-        let out = &mut outs[row * output..(row + 1) * output];
-        for column in 0..input {
-            let scale = *inputs.get_unchecked(row * input + column);
-            if scale == 0.0 {
-                continue;
+#[cfg(target_arch = "aarch64")]
+#[inline(always)]
+unsafe fn linear_apply_four_rows_neon<const SKIP_ZEROS: bool>(
+    inputs: &[f32],
+    weights: &[f32],
+    outs: &mut [f32],
+    input: usize,
+    output: usize,
+) {
+    let wide_end = output / 16 * 16;
+    let vector_end = output / 4 * 4;
+    for offset in (0..wide_end).step_by(16) {
+        linear_apply_tile_neon::<4, SKIP_ZEROS>(inputs, weights, outs, input, output, offset);
+    }
+    for offset in (wide_end..vector_end).step_by(4) {
+        linear_apply_tile_neon::<1, SKIP_ZEROS>(inputs, weights, outs, input, output, offset);
+    }
+    // The original scalar tail uses a separate multiplication and addition.
+    for row in 0..4 {
+        for offset in vector_end..output {
+            let sum = &mut outs[row * output + offset];
+            for (column, &scale) in inputs[row * input..(row + 1) * input].iter().enumerate() {
+                if !SKIP_ZEROS || scale != 0.0 {
+                    *sum += weights[column * output + offset] * scale;
+                }
             }
-            let weight_column = &weights[column * output..(column + 1) * output];
-            add_scaled_in_place_neon(out, weight_column, scale);
         }
     }
 }
 
 #[cfg(target_arch = "aarch64")]
 #[inline(always)]
-unsafe fn add_scaled_16_neon(
-    out: *mut f32,
-    weights: [std::arch::aarch64::float32x4_t; 4],
-    scale: f32,
+unsafe fn linear_apply_tile_neon<const VECTORS: usize, const SKIP_ZEROS: bool>(
+    inputs: &[f32],
+    weights: &[f32],
+    outs: &mut [f32],
+    input: usize,
+    output: usize,
+    offset: usize,
 ) {
     use std::arch::aarch64::*;
 
-    let scale = vdupq_n_f32(scale);
-    vst1q_f32(out, vfmaq_f32(vld1q_f32(out), weights[0], scale));
-    vst1q_f32(
-        out.add(4),
-        vfmaq_f32(vld1q_f32(out.add(4)), weights[1], scale),
-    );
-    vst1q_f32(
-        out.add(8),
-        vfmaq_f32(vld1q_f32(out.add(8)), weights[2], scale),
-    );
-    vst1q_f32(
-        out.add(12),
-        vfmaq_f32(vld1q_f32(out.add(12)), weights[3], scale),
-    );
-}
-
-#[cfg(target_arch = "aarch64")]
-#[inline(always)]
-unsafe fn add_scaled_4_neon(out: *mut f32, weights: std::arch::aarch64::float32x4_t, scale: f32) {
-    use std::arch::aarch64::*;
-
-    vst1q_f32(out, vfmaq_f32(vld1q_f32(out), weights, vdupq_n_f32(scale)));
+    // The caller provides four complete rows and a tile of VECTORS * 4
+    // consecutive elements within each row. NEON loads may be unaligned.
+    let mut sums: [[float32x4_t; VECTORS]; 4] = std::array::from_fn(|row| {
+        std::array::from_fn(|i| vld1q_f32(outs.as_ptr().add(row * output + offset + i * 4)))
+    });
+    for column in 0..input {
+        let column_weights: [float32x4_t; VECTORS] = std::array::from_fn(|i| {
+            vld1q_f32(weights.as_ptr().add(column * output + offset + i * 4))
+        });
+        for (row, sums) in sums.iter_mut().enumerate() {
+            let scale = *inputs.get_unchecked(row * input + column);
+            if !SKIP_ZEROS || scale != 0.0 {
+                for (sum, weight) in sums.iter_mut().zip(column_weights) {
+                    *sum = vfmaq_n_f32(*sum, weight, scale);
+                }
+            }
+        }
+    }
+    for (row, sums) in sums.iter().enumerate() {
+        for (i, &sum) in sums.iter().enumerate() {
+            vst1q_f32(outs.as_mut_ptr().add(row * output + offset + i * 4), sum);
+        }
+    }
 }
 
 #[cfg(target_arch = "x86_64")]
@@ -8942,6 +9178,15 @@ fn dot_product_arch(left: &[f32], right: &[f32]) -> f32 {
 
 #[cfg(target_arch = "aarch64")]
 #[inline(always)]
+unsafe fn combine_dot_accumulators_neon(
+    [a, b, c, d]: [std::arch::aarch64::float32x4_t; 4],
+) -> std::arch::aarch64::float32x4_t {
+    use std::arch::aarch64::vaddq_f32;
+    vaddq_f32(vaddq_f32(a, b), vaddq_f32(c, d))
+}
+
+#[cfg(target_arch = "aarch64")]
+#[inline(always)]
 unsafe fn dot_product_neon(left: &[f32], right: &[f32]) -> f32 {
     use std::arch::aarch64::*;
 
@@ -8974,7 +9219,7 @@ unsafe fn dot_product_neon(left: &[f32], right: &[f32]) -> f32 {
         offset += 16;
     }
 
-    let mut acc = vaddq_f32(vaddq_f32(acc0, acc1), vaddq_f32(acc2, acc3));
+    let mut acc = combine_dot_accumulators_neon([acc0, acc1, acc2, acc3]);
     while offset + 4 <= len {
         acc = vfmaq_f32(
             acc,
@@ -9233,35 +9478,23 @@ fn single_timestep_into(
     debug_assert_eq!(next_state.len(), HEADS * HEAD_SIZE * HEAD_SIZE);
     debug_assert_eq!(out.len(), D_MODEL);
 
+    let [r, k, v, w, a, k_deformed] =
+        [r, k, v, w, a, k_deformed].map(|channels| channels.as_chunks::<HEAD_SIZE>().0);
+    let (state, _) = state.as_chunks::<{ HEAD_SIZE * HEAD_SIZE }>();
+    let (next_state, _) = next_state.as_chunks_mut::<{ HEAD_SIZE * HEAD_SIZE }>();
+    let (out, _) = out.as_chunks_mut::<HEAD_SIZE>();
     for head in 0..HEADS {
-        let head_base = head * HEAD_SIZE;
-        let matrix_base = head * HEAD_SIZE * HEAD_SIZE;
-        let mut state_dot_k = [0.0_f32; HEAD_SIZE];
-        let key_deformed = &k_deformed[head_base..head_base + HEAD_SIZE];
-        let receptance = &r[head_base..head_base + HEAD_SIZE];
-
-        for (row, value) in state_dot_k.iter_mut().enumerate() {
-            let row_start = matrix_base + row * HEAD_SIZE;
-            let state_row = &state[row_start..row_start + HEAD_SIZE];
-            *value = dot_product(state_row, key_deformed);
-        }
-
-        update_recurrence_head(
-            &k[head_base..head_base + HEAD_SIZE],
-            &v[head_base..head_base + HEAD_SIZE],
-            &w[head_base..head_base + HEAD_SIZE],
-            &a[head_base..head_base + HEAD_SIZE],
-            key_deformed,
-            &state[matrix_base..matrix_base + HEAD_SIZE * HEAD_SIZE],
-            &state_dot_k,
-            &mut next_state[matrix_base..matrix_base + HEAD_SIZE * HEAD_SIZE],
+        single_timestep_head(
+            &r[head],
+            &k[head],
+            &v[head],
+            &w[head],
+            &a[head],
+            &k_deformed[head],
+            &state[head],
+            &mut out[head],
+            &mut next_state[head],
         );
-
-        for row in 0..HEAD_SIZE {
-            let row_start = matrix_base + row * HEAD_SIZE;
-            let state_row = &next_state[row_start..row_start + HEAD_SIZE];
-            out[head_base + row] = dot_product(state_row, receptance);
-        }
     }
 
     #[cfg(test)]
@@ -9279,6 +9512,89 @@ fn single_timestep_into(
     );
 }
 
+#[cfg(any(not(target_arch = "aarch64"), test))]
+#[allow(clippy::too_many_arguments)]
+#[inline(always)]
+fn single_timestep_head_separate(
+    r: &[f32],
+    k: &[f32],
+    v: &[f32],
+    w: &[f32],
+    a: &[f32],
+    key_deformed: &[f32],
+    state: &[f32],
+    out: &mut [f32],
+    next_state: &mut [f32],
+) {
+    let mut state_dot_k = [0.0_f32; HEAD_SIZE];
+    for (row, dot) in state.chunks_exact(HEAD_SIZE).zip(&mut state_dot_k) {
+        *dot = dot_product(row, key_deformed);
+    }
+    update_recurrence_head(k, v, w, a, key_deformed, state, &state_dot_k, next_state);
+    for (row, value) in next_state.chunks_exact(HEAD_SIZE).zip(out) {
+        *value = dot_product(row, r);
+    }
+}
+
+#[cfg(not(target_arch = "aarch64"))]
+use self::single_timestep_head_separate as single_timestep_head;
+
+/// Finish each state row and its output while the four groups of accumulators
+/// are still in registers. The update uses separate multiply, subtract and
+/// add operations. Its two dot products use the same fused operations and
+/// reduction order as `dot_product_neon`.
+#[cfg(target_arch = "aarch64")]
+#[allow(clippy::too_many_arguments)]
+#[inline(always)]
+fn single_timestep_head(
+    r: &[f32; HEAD_SIZE],
+    k: &[f32; HEAD_SIZE],
+    v: &[f32; HEAD_SIZE],
+    w: &[f32; HEAD_SIZE],
+    a: &[f32; HEAD_SIZE],
+    key_deformed: &[f32; HEAD_SIZE],
+    state: &[f32; HEAD_SIZE * HEAD_SIZE],
+    out: &mut [f32; HEAD_SIZE],
+    next_state: &mut [f32; HEAD_SIZE * HEAD_SIZE],
+) {
+    use std::arch::aarch64::*;
+
+    const { assert!(HEAD_SIZE.is_multiple_of(16)) };
+    for (((old, next), &value), result) in state
+        .chunks_exact(HEAD_SIZE)
+        .zip(next_state.chunks_exact_mut(HEAD_SIZE))
+        .zip(v)
+        .zip(out)
+    {
+        // SAFETY: all per-channel inputs and both matrix rows have HEAD_SIZE
+        // elements. Each inner iteration loads/stores four complete vectors.
+        unsafe {
+            let dot = vdupq_n_f32(dot_product_neon(old, key_deformed));
+            let value = vdupq_n_f32(value);
+            let mut sums = [vdupq_n_f32(0.0); 4];
+            for offset in (0..HEAD_SIZE).step_by(16) {
+                for (lane, sum) in sums.iter_mut().enumerate() {
+                    let col = offset + lane * 4;
+                    let weighted = vmulq_f32(
+                        vld1q_f32(old.as_ptr().add(col)),
+                        vld1q_f32(w.as_ptr().add(col)),
+                    );
+                    let penalty = vmulq_f32(
+                        vmulq_f32(dot, vld1q_f32(a.as_ptr().add(col))),
+                        vld1q_f32(key_deformed.as_ptr().add(col)),
+                    );
+                    let injected = vmulq_f32(value, vld1q_f32(k.as_ptr().add(col)));
+                    let updated = vaddq_f32(vsubq_f32(weighted, penalty), injected);
+                    vst1q_f32(next.as_mut_ptr().add(col), updated);
+                    *sum = vfmaq_f32(*sum, updated, vld1q_f32(r.as_ptr().add(col)));
+                }
+            }
+            *result = vaddvq_f32(combine_dot_accumulators_neon(sums));
+        }
+    }
+}
+
+#[cfg(any(not(target_arch = "aarch64"), test))]
 #[allow(clippy::too_many_arguments)]
 #[inline(always)]
 fn update_recurrence_head(
@@ -9304,6 +9620,7 @@ fn update_recurrence_head(
     update_recurrence_head_scalar(k, v, w, a, key_deformed, state, state_dot_k, next_state);
 }
 
+#[cfg(any(not(target_arch = "aarch64"), test))]
 #[allow(clippy::too_many_arguments)]
 fn update_recurrence_head_scalar(
     k: &[f32],
@@ -10315,6 +10632,55 @@ mod tests {
         assert_eq!(actual, expected);
     }
 
+    #[cfg(target_arch = "aarch64")]
+    #[test]
+    fn recurrent_row_matches_separate_state_update_and_output_bit_for_bit() {
+        fn values<const N: usize>(period: usize, scale: f32) -> [f32; N] {
+            deterministic_simd_values(N, period, scale)
+                .try_into()
+                .unwrap()
+        }
+        let r = values(11, -0.371);
+        let k = values(13, 0.217);
+        let v = values(17, 0.193);
+        let w = values(19, 0.583);
+        let a = values(23, -0.157);
+        let key = values(29, 0.109);
+        let mut state = values::<{ HEAD_SIZE * HEAD_SIZE }>(31, -0.213);
+        state[..HEAD_SIZE].fill(-0.0);
+        state[HEAD_SIZE] = f32::from_bits(1);
+        let mut expected_state = [0.0; HEAD_SIZE * HEAD_SIZE];
+        let mut expected_out = [0.0; HEAD_SIZE];
+        single_timestep_head_separate(
+            &r,
+            &k,
+            &v,
+            &w,
+            &a,
+            &key,
+            &state,
+            &mut expected_out,
+            &mut expected_state,
+        );
+        let mut actual_state = [0.0; HEAD_SIZE * HEAD_SIZE];
+        let mut actual_out = [0.0; HEAD_SIZE];
+        single_timestep_head(
+            &r,
+            &k,
+            &v,
+            &w,
+            &a,
+            &key,
+            &state,
+            &mut actual_out,
+            &mut actual_state,
+        );
+        assert_eq!(actual_out.map(f32::to_bits), expected_out.map(f32::to_bits));
+        for (&actual, &expected) in actual_state.iter().zip(&expected_state) {
+            assert_eq!(actual.to_bits(), expected.to_bits());
+        }
+    }
+
     #[cfg(any(target_arch = "aarch64", target_arch = "x86_64"))]
     #[test]
     fn linear_apply_block_arch_matches_per_row_path_bit_exactly() {
@@ -10324,32 +10690,48 @@ mod tests {
             return;
         }
 
-        let input = 13;
-        let output = 19;
-        let rows = 7;
-        let linear = Linear {
-            input,
-            output,
-            weight_by_input: deterministic_simd_values(input * output, 29, -0.0078125),
-            bias: Some(deterministic_simd_values(output, 11, 0.015625)),
-            packed_weight: None,
-        };
-        let mut inputs = deterministic_simd_values(rows * input, 17, 0.03125);
-        for index in (0..inputs.len()).step_by(9) {
-            inputs[index] = 0.0;
-        }
+        // One dense block, a block containing both signs of zero, and three
+        // trailing rows. The zero scales must also skip infinite weights.
+        let rows = 11;
+        for (input, output) in [(13, 3), (64, 4), (64, 12), (13, 19), (16, 32), (128, 128)] {
+            let mut weights = deterministic_simd_values(input * output, 29, -0.0097);
+            weights[0] = f32::INFINITY;
+            let mut bias = deterministic_simd_values(output, 11, 0.017);
+            bias[output - 1] = -0.0;
+            let linear = Linear {
+                input,
+                output,
+                weight_by_input: weights,
+                bias: Some(bias),
+                packed_weight: None,
+            };
+            let mut inputs = deterministic_simd_values(rows * input, 17, 0.0317);
+            for scale in &mut inputs {
+                *scale += 0.013;
+            }
+            inputs[4 * input..5 * input].fill(-0.0);
+            for scale in inputs[5 * input..8 * input].iter_mut().step_by(3) {
+                *scale = 0.0;
+            }
 
-        let mut expected = vec![0.0; rows * output];
-        for (input_row, output_row) in inputs
-            .chunks_exact(input)
-            .zip(expected.chunks_exact_mut(output))
-        {
-            linear.apply_into(input_row, output_row);
-        }
-        let mut actual = vec![0.0; rows * output];
-        linear.apply_block_into(&inputs, &mut actual, rows);
+            let mut expected = vec![0.0; rows * output];
+            for (input_row, output_row) in inputs
+                .chunks_exact(input)
+                .zip(expected.chunks_exact_mut(output))
+            {
+                linear.apply_into(input_row, output_row);
+            }
+            let mut actual = vec![0.0; rows * output];
+            linear.apply_block_into(&inputs, &mut actual, rows);
 
-        assert_eq!(actual, expected);
+            for (i, (&actual, &expected)) in actual.iter().zip(&expected).enumerate() {
+                assert_eq!(
+                    actual.to_bits(),
+                    expected.to_bits(),
+                    "{input}x{output} at {i}"
+                );
+            }
+        }
     }
 
     #[test]
@@ -11704,7 +12086,11 @@ order by e.id, e.cid
                     review.current_elapsed_seconds.map(|seconds| seconds.max(0));
             }
         }
-        for precision in [StatePrecision::F32, StatePrecision::Int4CardsInt8Notes] {
+        for precision in [
+            StatePrecision::F32,
+            StatePrecision::Int4CardsInt8Notes,
+            StatePrecision::CompactCardsInt8,
+        ] {
             for after in [false, true] {
                 let queries: Vec<_> = reviews
                     .iter()
@@ -11832,6 +12218,8 @@ order by e.id, e.cid
             StatePrecision::F32,
             StatePrecision::Int8,
             StatePrecision::Int4CardsInt8Notes,
+            StatePrecision::CompactCardsInt8,
+            StatePrecision::CompactCardsInt4,
         ] {
             let mut sequential =
                 RwkvInference::load_with_precision(weights.clone(), 0.9, 36_500, precision)
@@ -13497,7 +13885,11 @@ order by e.id, e.cid
             eprintln!("skipping: embedded RWKV weights not found");
             return;
         };
-        for precision in [StatePrecision::F32, StatePrecision::Int4CardsInt8Notes] {
+        for precision in [
+            StatePrecision::F32,
+            StatePrecision::Int4CardsInt8Notes,
+            StatePrecision::CompactCardsInt8,
+        ] {
             let mut inference =
                 RwkvInference::load_with_precision(weights.clone(), 0.9, 36_500, precision)
                     .unwrap();
@@ -13755,6 +14147,51 @@ order by e.id, e.cid
             ..input
         });
         assert_eq!(query_values[8], 0.0);
+    }
+
+    #[test]
+    fn feature_scaling_clamps_negative_inputs_to_finite_values() {
+        let input = ReviewInput {
+            card_id: 123,
+            note_id: Some(456),
+            deck_id: Some(789),
+            preset_id: Some(10),
+            is_query: false,
+            ease: Some(3),
+            duration_millis: Some(-2605),
+            card_type: Some(2),
+            day_offset: Some(42),
+            current_elapsed_days: Some(-7),
+            current_elapsed_seconds: Some(-9),
+            target_retentions: [None; 4],
+            enforce_grade_order: true,
+        };
+        let zero = ReviewInput {
+            duration_millis: Some(0),
+            ..input
+        };
+        let negative_values = FeatureState::default().features_for(&input);
+        let zero_values = FeatureState::default().features_for(&zero);
+        assert!(negative_values.iter().all(|value| value.is_finite()));
+        assert_eq!(negative_values[8], zero_values[8]);
+        assert_eq!(negative_values[8], scale_duration(0.0));
+        assert_eq!(
+            scaled_duration(&ReviewInput {
+                duration_millis: Some(1234),
+                ..input
+            }),
+            scale_duration(1234.0)
+        );
+
+        assert_eq!(log_elapsed(-2), 0.0);
+        assert_eq!(log_elapsed(-1), 0.0);
+        assert_eq!(log_elapsed(0), (1.0f32 + 1e-5).ln());
+        assert_eq!(scale_day_offset_diff(-5), scale_day_offset_diff(-1));
+        assert!(scale_day_offset_diff(-5).is_finite());
+        assert_eq!(
+            scale_day_offset_diff(3),
+            (std::f32::consts::E + 3.0f32).ln().ln()
+        );
     }
 
     #[test]

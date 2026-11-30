@@ -58,6 +58,10 @@ macos-portable:
 check:
     {{ ninja }} pylib qt check
 
+# Run development checks without installer tests, with two Cargo jobs and Rust test workers
+check-local:
+    {{ if os() == "windows" { "$env:CARGO_BUILD_JOBS='2'; $env:NEXTEST_TEST_THREADS='2'; " } else { "CARGO_BUILD_JOBS=2 NEXTEST_TEST_THREADS=2 " } }}{{ ninja }} pylib qt check-local
+
 # Run all tests (Rust, Python, TypeScript). Pass --coverage to enforce coverage, and --html to include HTML reports.
 [arg("coverage", long="coverage", value="--coverage")]
 [arg("html", long="html", value="--html")]
@@ -245,6 +249,11 @@ rwkv-history-ablation-prepare *args:
 rwkv-review-order-prepare *args:
     {{ ninja }} pylib qt
     {{ if os() == "windows" { "$env:PYTHONPATH='pylib;out/pylib;out/qt;out/qt/tools'; " } else { "PYTHONPATH=pylib:out/pylib:out/qt:out/qt/tools " } }}{{ python }} qt/tools/rwkv_review_order_prepare.py {{ args }}
+
+# Compare partial ascending-R queue updates with full rescoring on recorded answers.
+rwkv-candidate-refresh-backtest backup_copy deck *args:
+    {{ ninja }} pylib qt
+    {{ if os() == "windows" { "$env:PYTHONPATH='pylib;out/pylib;qt;out/qt'; " } else { "PYTHONPATH=pylib:out/pylib:qt:out/qt " } }}{{ python }} qt/tools/rwkv_candidate_refresh_backtest.py --backup-copy {{quote(backup_copy)}} --deck {{quote(deck)}} {{args}}
 
 # Compare review-ordering strategies under a backlog with the RWKV workload simulator.
 rwkv-review-order-bench input output:

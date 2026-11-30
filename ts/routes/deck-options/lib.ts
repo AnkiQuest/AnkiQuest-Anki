@@ -23,6 +23,21 @@ import { usesRwkv } from "./scheduler-choice";
 
 export type DeckOptionsId = bigint;
 
+<<<<<<< HEAD
+=======
+/** RWKV model sizes, stored in the profile's model key (qt/aqt/rwkv_model.py). */
+export const RWKV_MODEL_BIG = "legacy";
+export const RWKV_MODEL_SMALL = "sm72e25";
+export const RWKV_MODEL_TINY = "tiny";
+// The profile's default stored state precision, as
+// RWKV_STATE_PRECISION_DEFAULT in qt/aqt/rwkv_precision.py (the backend always
+// sends the profile's value; this is only the fallback).
+export const RWKV_DEFAULT_STATE_PRECISION = "compact_lowrank";
+/** Older small models (and the default small model (SM63) by its own value):
+ * still run until a save, which stores Small instead. */
+export const RWKV_OLDER_SMALL_MODELS = ["sm40", "sm36", "sm55", "sm56", "sm72", "sm72e20", "sm63"];
+
+>>>>>>> d4f47c2e4b455695ac737608f5d6565fc9171950
 export interface ConfigWithCount {
     config: DeckConfig;
     useCount: number;
@@ -57,6 +72,7 @@ export class DeckOptionsState {
     readonly configList: Readable<ConfigListEntry[]>;
     readonly cardStateCustomizer: Writable<string>;
     readonly currentDeck: DeckConfigsForUpdate_CurrentDeck;
+    readonly fieldNames: string[];
     readonly deckLimits: Writable<DeckConfigsForUpdate_CurrentDeck_Limits>;
     readonly defaults: DeckConfig_Config;
     readonly addonComponents: Writable<DynamicSvelteComponent[]>;
@@ -95,6 +111,22 @@ export class DeckOptionsState {
     constructor(targetDeckId: DeckOptionsId, data: DeckConfigsForUpdate) {
         this.targetDeckId = targetDeckId;
         this.currentDeck = data.currentDeck!;
+<<<<<<< HEAD
+=======
+        this.fieldNames = data.fieldNames;
+        this.rwkvProfileSettings = writable(
+            data.rwkvProfileSettings ?? new RwkvProfileSettings({
+                model: RWKV_MODEL_SMALL,
+                statePrecision: RWKV_DEFAULT_STATE_PRECISION,
+            }),
+        );
+        this.rwkvCollectionCounts = data.rwkvCollectionCounts
+            ? {
+                cards: Number(data.rwkvCollectionCounts.cards),
+                notes: Number(data.rwkvCollectionCounts.notes),
+            }
+            : undefined;
+>>>>>>> d4f47c2e4b455695ac737608f5d6565fc9171950
         this.defaults = data.defaults!.config!;
         this.configs = data.allConfig.map((config) => {
             const configInner = config.config!;

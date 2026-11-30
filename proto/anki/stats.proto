@@ -95,6 +95,15 @@ message CardStatsResponse {
     string label = 1;
     string value = 2;
   }
+  message AnswerTimeRecallPoint {
+    uint32 seconds = 1;
+    // P(Hard, Good or Easy and answer time below seconds).
+    float recall = 2;
+    // P(Good and answer time below seconds).
+    float good = 3;
+    // P(Easy and answer time below seconds).
+    float easy = 4;
+  }
   message StatsRevlogEntry {
     int64 time = 1;
     RevlogEntry.ReviewKind review_kind = 2;
@@ -137,6 +146,7 @@ message CardStatsResponse {
   optional float desired_retention = 23;
   repeated float fsrs_params = 24;
 <<<<<<< HEAD
+<<<<<<< HEAD
   bool fsrs_enabled = 25;
   repeated CardInfoRow extra_rows = 26;
   // Desktop diagnostics may be temporarily busy or waiting for state recovery.
@@ -146,6 +156,15 @@ message CardStatsResponse {
   // Desktop diagnostics may be temporarily busy or waiting for state recovery.
   bool rwkv_retry_pending = 26;
 >>>>>>> a8cf880ce2907229d2edcadcd6977d855b7954a8
+=======
+  repeated CardInfoRow extra_rows = 25;
+  // Desktop diagnostics may be temporarily busy or waiting for state recovery.
+  bool rwkv_retry_pending = 26;
+  // Desktop RWKV answer-time estimates, absent when the head is unavailable.
+  repeated AnswerTimeRecallPoint rwkv_answer_time_recall = 27;
+  // Upstream uses field 25; the fork already used 25-27 above.
+  bool fsrs_enabled = 28;
+>>>>>>> d4f47c2e4b455695ac737608f5d6565fc9171950
 }
 
 message GraphsRequest {

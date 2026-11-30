@@ -56,6 +56,33 @@ fn small_precision(precision: StatePrecision) -> rwkv_small::StatePrecision {
         StatePrecision::Int8 => rwkv_small::StatePrecision::Int8,
         StatePrecision::Int4 => rwkv_small::StatePrecision::Int4,
         StatePrecision::Int4CardsInt8Notes => rwkv_small::StatePrecision::Int4CardsInt8Notes,
+        StatePrecision::Int8Compact => rwkv_small::StatePrecision::Int8Compact,
+        StatePrecision::Int4Compact => rwkv_small::StatePrecision::Int4Compact,
+        StatePrecision::CompactCardsInt8 => rwkv_small::StatePrecision::CompactCardsInt8,
+        StatePrecision::CompactCardsInt4 => rwkv_small::StatePrecision::CompactCardsInt4,
+        StatePrecision::LowRankInt8(ranks) => {
+            rwkv_small::StatePrecision::LowRankInt8(small_ranks(ranks))
+        }
+        StatePrecision::LowRankInt6(ranks) => {
+            rwkv_small::StatePrecision::LowRankInt6(small_ranks(ranks))
+        }
+        StatePrecision::CompactLowRank(ranks) => {
+            rwkv_small::StatePrecision::CompactLowRank(small_ranks(ranks))
+        }
+        StatePrecision::CompactLowRankInt6(ranks) => {
+            rwkv_small::StatePrecision::CompactLowRankInt6(small_ranks(ranks))
+        }
+        StatePrecision::CompactLowRankBySize(ranks) => {
+            rwkv_small::StatePrecision::CompactLowRankBySize(small_ranks(ranks))
+        }
+    }
+}
+
+fn small_ranks(ranks: crate::rwkv::RankSchedule) -> rwkv_small::RankSchedule {
+    rwkv_small::RankSchedule {
+        low: ranks.low,
+        switch: ranks.switch,
+        high: ranks.high,
     }
 }
 
@@ -101,6 +128,23 @@ fn small_inputs(inputs: Vec<ReviewInput>) -> Vec<rwkv_small::ReviewInput> {
         .collect()
 }
 >>>>>>> a8cf880ce2907229d2edcadcd6977d855b7954a8
+
+/// The fork's Tiny instant ensemble (SM170): the weight of the Instant model's
+/// logit in a pair's recall, when both models are the six-layer Tiny (SM130).
+/// kuma3 loads models by file, so the pair is known by its layer plan; the
+/// other sizes answer with their Instant model alone (the fork's
+/// `instant_ensemble_weight`).
+fn instant_ensemble_weight(curve: &Engine, instant: &Engine) -> Option<f64> {
+    let six_layer = |engine: &Engine| matches!(engine, Engine::Small(engine) if engine.module_layers() == [1, 2, 1, 1, 1]);
+    (six_layer(curve) && six_layer(instant)).then_some(rwkv::TINY_INSTANT_ENSEMBLE_WEIGHT)
+}
+
+fn mismatched_pair() -> io::Error {
+    io::Error::new(
+        io::ErrorKind::InvalidData,
+        "RWKV paired models returned different predictions",
+    )
+}
 
 impl Engine {
     pub(super) fn load_with_precision(
@@ -238,15 +282,32 @@ impl Engine {
             }
 >>>>>>> a8cf880ce2907229d2edcadcd6977d855b7954a8
             // both models see every answer, in parallel; the recorded
-            // predictions are RWKV-Instant's recall
+            // predictions are RWKV-Instant's recall (the Tiny pair's: both
+            // models' blended)
             Self::Pair { curve, instant } => {
+                let weight = instant_ensemble_weight(curve, instant).filter(|_| record_predictions);
                 let curve_reviews = reviews.clone();
                 let (curve_result, instant_result) = rayon::join(
-                    || curve.warm_up_reviews(curve_reviews, false),
+                    || curve.warm_up_reviews(curve_reviews, weight.is_some()),
                     || instant.warm_up_reviews(reviews, record_predictions),
                 );
-                curve_result?;
-                instant_result
+                let (release, recorded) = (curve_result?, instant_result?);
+                let Some(weight) = weight else {
+                    return Ok(recorded);
+                };
+                if recorded.len() != release.len() {
+                    return Err(mismatched_pair());
+                }
+                recorded
+                    .into_iter()
+                    .zip(release)
+                    .map(|((index, instant), (release_index, release))| {
+                        if index != release_index {
+                            return Err(mismatched_pair());
+                        }
+                        Ok((index, rwkv::ensemble_instant(weight, instant, release)))
+                    })
+                    .collect()
             }
         }
     }
@@ -343,8 +404,30 @@ impl Engine {
             Self::Small(engine) => {
                 engine.predict_retrievability_many_from_warm_up(small_inputs(inputs))
             }
+<<<<<<< HEAD
 >>>>>>> a8cf880ce2907229d2edcadcd6977d855b7954a8
             Self::Pair { instant, .. } => instant.predict_retrievability_many_from_warm_up(inputs),
+=======
+            Self::Pair { curve, instant } => {
+                let Some(weight) = instant_ensemble_weight(curve, instant) else {
+                    return instant.predict_retrievability_many_from_warm_up(inputs);
+                };
+                let curve_inputs = inputs.clone();
+                let (release, recall) = rayon::join(
+                    || curve.predict_retrievability_many_from_warm_up(curve_inputs),
+                    || instant.predict_retrievability_many_from_warm_up(inputs),
+                );
+                let (release, recall) = (release?, recall?);
+                if recall.len() != release.len() {
+                    return Err(mismatched_pair());
+                }
+                Ok(recall
+                    .into_iter()
+                    .zip(release)
+                    .map(|(instant, release)| rwkv::ensemble_instant(weight, instant, release))
+                    .collect())
+            }
+>>>>>>> d4f47c2e4b455695ac737608f5d6565fc9171950
         }
     }
 
@@ -516,8 +599,9 @@ mod tests {
     }
 
     /// Each size's pair answers RWKV-Instant's recall as its Instant model
-    /// alone and RWKV-Curve as its two-head model alone, and its saved
-    /// state loads back to the same answers.
+    /// alone (the six-layer Tiny pair: blended with its two-head model's, the
+    /// fork's SM170) and RWKV-Curve as its two-head model alone, and its
+    /// saved state loads back to the same answers.
     #[test]
 <<<<<<< HEAD
     #[cfg_attr(
@@ -534,6 +618,9 @@ mod tests {
         for (two_head, instant_model) in [
             ("sm92/weights.f32.bin", "sm98/weights.f32.bin"),
             ("sm106/weights.f32.bin", "sm101/weights.f32.bin"),
+            // the fork's build 118 Small and six-layer Tiny
+            ("sm118/weights.f32.bin", "sm113/weights.f32.bin"),
+            ("sm130th/weights.f32.bin", "sm130io/weights.f32.bin"),
             ("RWKV_trained_on_5000_10000.bin", "sm99/weights.f32.bin"),
         ] {
             let (reviews, query) = history();
@@ -547,9 +634,35 @@ mod tests {
             )
             .unwrap();
             let (mut curve, mut instant) = (load(two_head), load(instant_model));
+            let weight = two_head.starts_with("sm130").then_some(0.69);
+            assert_eq!(
+                instant_ensemble_weight(&curve, &instant),
+                weight,
+                "{two_head}"
+            );
+            let blend = |instant: f32, release: f32| match weight {
+                Some(weight) => rwkv::ensemble_instant(weight, instant, release),
+                None => instant,
+            };
+            let blended = |instant: Vec<f32>, release: Vec<f32>| -> Vec<f32> {
+                assert_eq!(instant.len(), release.len());
+                instant
+                    .into_iter()
+                    .zip(release)
+                    .map(|(instant, release)| blend(instant, release))
+                    .collect()
+            };
             let recorded = pair.warm_up_reviews(reviews.clone(), true).unwrap();
-            curve.warm_up_reviews(reviews.clone(), false).unwrap();
-            assert_eq!(recorded, instant.warm_up_reviews(reviews, true).unwrap());
+            let release = curve.warm_up_reviews(reviews.clone(), true).unwrap();
+            let expected: Vec<_> = instant
+                .warm_up_reviews(reviews, true)
+                .unwrap()
+                .into_iter()
+                .zip(release)
+                .map(|((index, instant), (_, release))| (index, blend(instant, release)))
+                .collect();
+            assert!(!recorded.is_empty());
+            assert_eq!(recorded, expected, "{two_head}");
 
             let recall = |engine: &mut Engine| {
                 engine
@@ -557,8 +670,16 @@ mod tests {
                     .unwrap()
             };
             let intervals = |engine: &mut Engine| engine.curve_from_warm_up(query.clone()).unwrap();
-            assert_eq!(recall(&mut pair), recall(&mut instant), "{two_head}");
-            assert_ne!(recall(&mut pair), recall(&mut curve), "{two_head}");
+            let (alone, release) = (recall(&mut instant), recall(&mut curve));
+            assert_eq!(
+                recall(&mut pair),
+                blended(alone.clone(), release.clone()),
+                "{two_head}"
+            );
+            assert_ne!(recall(&mut pair), release, "{two_head}");
+            if weight.is_some() {
+                assert_ne!(recall(&mut pair), alone, "{two_head}");
+            }
             assert_eq!(intervals(&mut pair), intervals(&mut curve), "{two_head}");
 
             // the state file's part: both states and the joined cache
@@ -595,7 +716,8 @@ mod tests {
             };
             let mut instant = round_trip(&instant, instant_model);
             let mut curve = round_trip(&curve, two_head);
-            assert_eq!(recall(&mut restored), recall(&mut instant), "{two_head}");
+            let (alone, release) = (recall(&mut instant), recall(&mut curve));
+            assert_eq!(recall(&mut restored), blended(alone, release), "{two_head}");
             assert_eq!(
                 intervals(&mut restored),
                 intervals(&mut curve),

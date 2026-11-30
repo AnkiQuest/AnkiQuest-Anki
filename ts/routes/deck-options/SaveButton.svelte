@@ -59,10 +59,14 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
     ): Promise<void> {
         await commitEditing();
 <<<<<<< HEAD
+<<<<<<< HEAD
         await state.save(mode);
 =======
         await state.save(mode, closeOnSuccess);
 >>>>>>> a8cf880ce2907229d2edcadcd6977d855b7954a8
+=======
+        await state.save(mode, closeOnSuccess);
+>>>>>>> d4f47c2e4b455695ac737608f5d6565fc9171950
     }
 
     const saveKeyCombination = "Control+Enter";

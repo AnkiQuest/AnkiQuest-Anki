@@ -1,8 +1,12 @@
 <<<<<<< HEAD
+<<<<<<< HEAD
 // Copyright: Anki Software, LLC and contributors
 =======
 // Copyright: Ankitects Pty Ltd and contributors
 >>>>>>> a8cf880ce2907229d2edcadcd6977d855b7954a8
+=======
+// Copyright: Anki Software, LLC and contributors
+>>>>>>> d4f47c2e4b455695ac737608f5d6565fc9171950
 // License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
 
 //! Bulk sequence-mode historical replay.
@@ -29,13 +33,17 @@
 //! replay to the same states as one large call.
 
 use std::collections::HashMap;
+use std::collections::HashSet;
 use std::sync::Mutex;
 
+<<<<<<< HEAD
 <<<<<<< HEAD
 =======
 use rayon::prelude::*;
 
 >>>>>>> a8cf880ce2907229d2edcadcd6977d855b7954a8
+=======
+>>>>>>> d4f47c2e4b455695ac737608f5d6565fc9171950
 use super::*;
 
 /// Rows per bulk replay chunk (the fork: 8,192). kuma3: a chunk holds the f32
@@ -70,14 +78,31 @@ pub(super) fn warm_up_reviews_bulk(
     reviews: Vec<ReviewInput>,
     record_predictions: bool,
 ) -> io::Result<Vec<(usize, f32)>> {
+    let chunk_rows = warm_up_chunk_rows(reviews.len(), record_predictions);
     warm_up_reviews_bulk_impl(
         inference,
         reviews,
         record_predictions,
-        BULK_CHUNK_ROWS,
+        chunk_rows,
         QueryRecurrence::Fast,
         None,
     )
+}
+
+fn warm_up_chunk_rows(rows: usize, record_predictions: bool) -> usize {
+    // Big's multicore state-only wavefront is faster with a full desktop batch
+    // on Apple Silicon. Its larger scratch buffers are useful only for long
+    // replays.
+    if cfg!(all(target_arch = "aarch64", target_os = "macos"))
+        && !SMALL_MODEL
+        && !record_predictions
+        && rows > BULK_CHUNK_ROWS
+        && rayon::current_num_threads() > 1
+    {
+        16_384
+    } else {
+        BULK_CHUNK_ROWS
+    }
 }
 
 /// Advance a simulation's private state without computing unused answer heads.
@@ -86,10 +111,11 @@ pub(super) fn replay_simulation_background(
     inference: &mut RwkvInference,
     states: &mut ReviewStateMaps,
     inputs: &[ReviewInput],
-) {
+) -> io::Result<()> {
     if inputs.is_empty() {
-        return;
+        return Ok(());
     }
+    validate_stream_states(states, inputs.iter())?;
     let mut features = Vec::with_capacity(inputs.len() * CARD_FEATURES);
     for input in inputs {
         features.extend(inference.features.features_for(input));
@@ -106,9 +132,9 @@ pub(super) fn replay_simulation_background(
             None,
             BULK_CHUNK_ROWS,
             QueryRecurrence::Exact,
-        );
+        )
     } else {
-        run_state_only_module_wavefront(&model, inputs, states, x, BULK_CHUNK_ROWS);
+        run_state_only_module_wavefront(&model, inputs, states, x, BULK_CHUNK_ROWS).map(|_| ())
     }
 }
 
@@ -224,6 +250,10 @@ fn warm_up_reviews_bulk_impl(
     query_recurrence: QueryRecurrence,
     custom_queries: Option<&[ReviewInput]>,
 ) -> io::Result<Vec<(usize, f32)>> {
+    validate_stream_states(
+        &inference.warm_up_states,
+        reviews.iter().filter(|input| input.ease.is_some()),
+    )?;
     // Feature prepass, in review order. Query features are assigned before
     // answer features for each review so first-seen ID encodings keep the
     // same benchmark-compatible order as the per-review path.
@@ -285,7 +315,7 @@ fn warm_up_reviews_bulk_impl(
             x_query.as_deref_mut(),
             chunk_size,
             query_recurrence,
-        );
+        )?;
     } else if record_predictions {
         for (module_id, module) in model.modules.iter().enumerate() {
             #[cfg(test)]
@@ -299,7 +329,7 @@ fn warm_up_reviews_bulk_impl(
                 x_query.as_deref_mut(),
                 chunk_size,
                 query_recurrence,
-            );
+            )?;
             #[cfg(test)]
             rwkv_warmup_profile_record(module_profile_bucket(module_id), profile_started);
         }
@@ -310,7 +340,7 @@ fn warm_up_reviews_bulk_impl(
             &mut inference.warm_up_states,
             x,
             chunk_size,
-        );
+        )?;
     }
 
     // Recall curves: the per-review path stores one curve per answered
@@ -384,7 +414,7 @@ fn run_interleaved(
     mut x_query: Option<&mut [f32]>,
     chunk_size: usize,
     query_recurrence: QueryRecurrence,
-) {
+) -> io::Result<()> {
     let rows = inputs.len();
     let plans: Vec<_> = model
         .modules
@@ -410,9 +440,9 @@ fn run_interleaved(
                         model.modules[id].layers.len(),
                     )
                 })
-                .collect()
+                .collect::<io::Result<Vec<_>>>()
         })
-        .collect();
+        .collect::<io::Result<_>>()?;
     let mut v0: [Vec<f32>; 5] = std::array::from_fn(|_| vec![0.0; rows * D_MODEL]);
     let mut v0_query: [Option<Vec<f32>>; 5] =
         std::array::from_fn(|_| x_query.as_ref().map(|_| vec![0.0; rows * D_MODEL]));
@@ -453,6 +483,7 @@ fn run_interleaved(
             v0_query[id] = None;
         }
     }
+    Ok(())
 }
 
 fn feature_mlp_rows(model: &SrsModel, features: &[f32], rows: usize) -> Vec<f32> {
@@ -480,7 +511,7 @@ fn run_state_only_module_wavefront(
     states: &mut ReviewStateMaps,
     mut x: Vec<f32>,
     chunk_size: usize,
-) -> Vec<f32> {
+) -> io::Result<Vec<f32>> {
     debug_assert_eq!(model.modules.len(), 5);
     let chunk_size = chunk_size.max(1);
     let chunks: Vec<Mutex<&mut [f32]>> =
@@ -488,6 +519,7 @@ fn run_state_only_module_wavefront(
     let module_states: Vec<Mutex<ReviewStateMaps>> = (0..model.modules.len())
         .map(|module_id| Mutex::new(take_module_states(states, module_id)))
         .collect();
+    let failure: Mutex<Option<io::Error>> = Mutex::new(None);
 
     for diagonal in 0..chunks.len() + model.modules.len() - 1 {
         (0..model.modules.len())
@@ -497,6 +529,13 @@ fn run_state_only_module_wavefront(
                     return;
                 };
                 if chunk_index >= chunks.len() {
+                    return;
+                }
+                if failure
+                    .lock()
+                    .expect("RWKV replay failure lock poisoned")
+                    .is_some()
+                {
                     return;
                 }
 
@@ -510,7 +549,7 @@ fn run_state_only_module_wavefront(
                     .expect("RWKV replay chunk lock poisoned");
                 #[cfg(test)]
                 let profile_started = rwkv_warmup_profile_start();
-                run_module(
+                if let Err(err) = run_module(
                     &model.modules[module_id],
                     module_id,
                     &inputs[input_start..input_end],
@@ -519,7 +558,12 @@ fn run_state_only_module_wavefront(
                     None,
                     chunk_size,
                     QueryRecurrence::Exact,
-                );
+                ) {
+                    failure
+                        .lock()
+                        .expect("RWKV replay failure lock poisoned")
+                        .get_or_insert(err);
+                }
                 #[cfg(test)]
                 rwkv_warmup_profile_record(module_profile_bucket(module_id), profile_started);
             });
@@ -536,7 +580,13 @@ fn run_state_only_module_wavefront(
     }
 
     drop(chunks);
-    x
+    match failure
+        .into_inner()
+        .expect("RWKV replay failure lock poisoned")
+    {
+        Some(err) => Err(err),
+        None => Ok(x),
+    }
 }
 
 fn take_module_states(states: &mut ReviewStateMaps, module_id: usize) -> ReviewStateMaps {
@@ -664,10 +714,47 @@ impl ModulePlan {
     }
 }
 
-fn layer_states(initial: Option<ModuleState>, layer_count: usize) -> Vec<LayerState> {
-    let mut layers = initial
-        .map(|state| state.into_decoded().layers)
-        .unwrap_or_default();
+/// Decodes every stored state a replay will read before anything changes, so
+/// a state that cannot be decoded fails the call without advancing features
+/// or states. The caller then discards the cache and replays from scratch.
+fn validate_stream_states<'a>(
+    states: &ReviewStateMaps,
+    inputs: impl Iterator<Item = &'a ReviewInput>,
+) -> io::Result<()> {
+    let mut seen: [HashSet<i64>; 5] = Default::default();
+    for input in inputs {
+        for (module_id, seen) in seen.iter_mut().enumerate() {
+            let Some(key) = stream_key(module_id, input) else {
+                continue;
+            };
+            if !seen.insert(key) {
+                continue;
+            }
+            let state = match module_id {
+                0 => states.card.get(&key),
+                1 => states.deck.get(&key),
+                2 => states.note.get(&key),
+                3 => states.preset.get(&key),
+                _ => states.global.as_ref(),
+            };
+            if let Some(state) = state {
+                state.try_decoded().map_err(|err| {
+                    io::Error::new(
+                        err.kind(),
+                        format!("{err} (RWKV module {module_id} state of id {key})"),
+                    )
+                })?;
+            }
+        }
+    }
+    Ok(())
+}
+
+fn layer_states(initial: Option<ModuleState>, layer_count: usize) -> io::Result<Vec<LayerState>> {
+    let mut layers = match initial {
+        Some(state) => state.try_into_decoded()?.layers,
+        None => Vec::new(),
+    };
     layers.truncate(layer_count);
     while layers.len() < layer_count {
         layers.push(LayerState {
@@ -675,7 +762,7 @@ fn layer_states(initial: Option<ModuleState>, layer_count: usize) -> Vec<LayerSt
             channel_shift: None,
         });
     }
-    layers
+    Ok(layers)
 }
 
 /// One module's streams over a run of rows: their decoded layer states and
@@ -694,7 +781,7 @@ impl ModuleWork {
         inputs: &[ReviewInput],
         states: &mut ReviewStateMaps,
         query: bool,
-    ) -> Self {
+    ) -> io::Result<Self> {
         let rows = inputs.len();
         let mut plan = ModulePlan::build(module_id, inputs);
         plan.precision = module.precision;
@@ -708,13 +795,13 @@ impl ModuleWork {
                     .and_then(|key| take_stream_state(states, module_id, key));
                 layer_states(initial, layer_count)
             })
-            .collect();
-        Self {
+            .collect::<io::Result<_>>()?;
+        Ok(Self {
             plan,
             stream_layers,
             v0: vec![0.0; rows * D_MODEL],
             v0_query: query.then(|| vec![0.0; rows * D_MODEL]),
-        }
+        })
     }
 
     fn run_layer(
@@ -769,8 +856,8 @@ fn run_module(
     mut x_query: Option<&mut [f32]>,
     chunk_size: usize,
     query_recurrence: QueryRecurrence,
-) {
-    let mut work = ModuleWork::take(module, module_id, inputs, states, x_query.is_some());
+) -> io::Result<()> {
+    let mut work = ModuleWork::take(module, module_id, inputs, states, x_query.is_some())?;
     for (layer_id, layer) in module.layers.iter().enumerate() {
         work.run_layer(
             layer,
@@ -782,6 +869,7 @@ fn run_module(
         );
     }
     work.put(module_id, states);
+    Ok(())
 }
 
 struct LayerChunks<'a> {
@@ -1091,55 +1179,177 @@ fn finish_layer_time_stage(output: LayerTimeStageOutput<'_>) {
     let mut recurrence_query = parts_query
         .as_ref()
         .map(|_| vec![0.0; chunk_rows * D_MODEL]);
-    let sweep_outs: Vec<Option<(Vec<f32>, Vec<f32>)>> = stream_layers
+    // A low-rank state steps several streams together
+    // (`lowrank::batch_writes`, the longest of the chunk first), so each
+    // step's writes are factored in one batched solve
+    // (`round_written_matrices`). Per stream every operation and its order
+    // stay those of one stream at a time.
+    let group_size = if plan.precision.is_lowrank() {
+        lowrank::batch_writes()
+    } else {
+        1
+    };
+    let mut order = chunk_layout.streams.clone();
+    if group_size > 1 {
+        order.sort_by_key(|&stream_index| {
+            std::cmp::Reverse(chunk_layout.rows_by_stream[stream_index].len())
+        });
+    }
+    let stream_count = stream_layers.len();
+    let mut slots: Vec<Option<&mut Vec<LayerState>>> = stream_layers.iter_mut().map(Some).collect();
+    let mut groups: Vec<Vec<(usize, &mut Vec<LayerState>)>> = order
+        .chunks(group_size)
+        .map(|group| {
+            group
+                .iter()
+                .map(|&stream_index| {
+                    let layers = slots[stream_index].take().expect("stream in one group");
+                    (stream_index, layers)
+                })
+                .collect()
+        })
+        .collect();
+    drop(slots);
+    let group_outs: Vec<_> = groups
         .par_iter_mut()
-        .enumerate()
-        .map(|(stream_index, layers)| {
-            let stream_rows = chunk_layout.rows_by_stream[stream_index];
-            if stream_rows.is_empty() {
-                return None;
+        .map(|group| {
+            struct Sweep<'s> {
+                stream_index: usize,
+                rows: &'s [u32],
+                layer_state: &'s mut LayerState,
+                matrix: Vec<f32>,
+                packed_matrix: Option<precision::PackedMatrix>,
+                next_matrix: Vec<f32>,
+                query_next_matrix: Vec<f32>,
+                outs: Vec<f32>,
+                outs_query: Vec<f32>,
             }
-            let layer_state = &mut layers[layer_id];
-            let mut matrix = match layer_state.time.take() {
-                Some(time) => time.matrix,
-                None => vec![0.0; HEADS * HEAD_SIZE * HEAD_SIZE],
-            };
-            let mut packed_matrix = None;
-            // Separate source/destination matrices let the recurrence kernel
-            // vectorize, while swapping reuses both allocations per stream.
-            let mut next_matrix = vec![0.0; HEADS * HEAD_SIZE * HEAD_SIZE];
-            let mut query_next_matrix =
-                if parts_query.is_some() && matches!(query_recurrence, QueryRecurrence::Exact) {
-                    vec![0.0; HEADS * HEAD_SIZE * HEAD_SIZE]
-                } else {
-                    Vec::new()
-                };
-            let mut outs = vec![0.0; stream_rows.len() * D_MODEL];
-            let mut outs_query = if parts_query.is_some() {
-                vec![0.0; stream_rows.len() * D_MODEL]
-            } else {
-                Vec::new()
-            };
-            for (position, &stream_row) in stream_rows.iter().enumerate() {
-                let index = stream_row as usize - chunk_start;
-                let out = &mut outs[position * D_MODEL..(position + 1) * D_MODEL];
-                if let Some(parts_query) =
-                    parts_query.as_ref().filter(|_| !query_recurrence.after())
-                {
-                    let out_query = &mut outs_query[position * D_MODEL..(position + 1) * D_MODEL];
-                    match query_recurrence {
-                        QueryRecurrence::Exact => single_timestep_into(
-                            row(&parts_query.r, index),
-                            row(&parts_query.k, index),
-                            row(&parts_query.v, index),
-                            row(&parts_query.w, index),
-                            row(&parts_query.a, index),
-                            row(&parts_query.k_deformed, index),
-                            &matrix,
-                            out_query,
-                            &mut query_next_matrix,
+            let mut sweeps: Vec<Sweep<'_>> = group
+                .iter_mut()
+                .map(|(stream_index, layers)| {
+                    let stream_rows = chunk_layout.rows_by_stream[*stream_index];
+                    let layer_state = &mut layers[layer_id];
+                    let (matrix, packed_matrix) = match layer_state.time.take() {
+                        // A low-rank write needs the previous write's factors.
+                        Some(time) => (
+                            time.matrix,
+                            time.packed_matrix.filter(|_| plan.precision.is_lowrank()),
                         ),
-                        QueryRecurrence::Fast | QueryRecurrence::FastAfter => {
+                        None => (vec![0.0; HEADS * HEAD_SIZE * HEAD_SIZE], None),
+                    };
+                    Sweep {
+                        stream_index: *stream_index,
+                        rows: stream_rows,
+                        layer_state,
+                        matrix,
+                        packed_matrix,
+                        // Separate source/destination matrices let the
+                        // recurrence kernel vectorize, while swapping reuses
+                        // both allocations per stream.
+                        next_matrix: vec![0.0; HEADS * HEAD_SIZE * HEAD_SIZE],
+                        query_next_matrix: if parts_query.is_some()
+                            && matches!(query_recurrence, QueryRecurrence::Exact)
+                        {
+                            vec![0.0; HEADS * HEAD_SIZE * HEAD_SIZE]
+                        } else {
+                            Vec::new()
+                        },
+                        outs: vec![0.0; stream_rows.len() * D_MODEL],
+                        outs_query: if parts_query.is_some() {
+                            vec![0.0; stream_rows.len() * D_MODEL]
+                        } else {
+                            Vec::new()
+                        },
+                    }
+                })
+                .collect();
+            let steps = sweeps
+                .iter()
+                .map(|sweep| sweep.rows.len())
+                .max()
+                .unwrap_or(0);
+            for position in 0..steps {
+                for sweep in sweeps
+                    .iter_mut()
+                    .filter(|sweep| position < sweep.rows.len())
+                {
+                    let index = sweep.rows[position] as usize - chunk_start;
+                    let out = &mut sweep.outs[position * D_MODEL..(position + 1) * D_MODEL];
+                    if let Some(parts_query) =
+                        parts_query.as_ref().filter(|_| !query_recurrence.after())
+                    {
+                        let out_query =
+                            &mut sweep.outs_query[position * D_MODEL..(position + 1) * D_MODEL];
+                        match query_recurrence {
+                            QueryRecurrence::Exact => single_timestep_into(
+                                row(&parts_query.r, index),
+                                row(&parts_query.k, index),
+                                row(&parts_query.v, index),
+                                row(&parts_query.w, index),
+                                row(&parts_query.a, index),
+                                row(&parts_query.k_deformed, index),
+                                &sweep.matrix,
+                                out_query,
+                                &mut sweep.query_next_matrix,
+                            ),
+                            QueryRecurrence::Fast | QueryRecurrence::FastAfter => {
+                                single_timestep_query_fast_into(
+                                    row(&parts_query.r, index),
+                                    row(&parts_query.k, index),
+                                    row(&parts_query.v, index),
+                                    row(&parts_query.w, index),
+                                    row(&parts_query.a, index),
+                                    row(&parts_query.k_deformed, index),
+                                    Some(&sweep.matrix),
+                                    out_query,
+                                )
+                            }
+                        }
+                    }
+                    single_timestep_into(
+                        row(&parts.r, index),
+                        row(&parts.k, index),
+                        row(&parts.v, index),
+                        row(&parts.w, index),
+                        row(&parts.a, index),
+                        row(&parts.k_deformed, index),
+                        &sweep.matrix,
+                        out,
+                        &mut sweep.next_matrix,
+                    );
+                    std::mem::swap(&mut sweep.matrix, &mut sweep.next_matrix);
+                }
+                if let [sweep] = sweeps.as_mut_slice() {
+                    // One stream: no batch to build.
+                    let index = sweep.rows[position] as usize - chunk_start;
+                    plan.precision.round_written_matrix(
+                        &mut sweep.matrix,
+                        &mut sweep.packed_matrix,
+                        &sweep.next_matrix,
+                        row(&parts.v, index),
+                    );
+                } else {
+                    let mut writes: Vec<precision::WrittenMatrix<'_>> = sweeps
+                        .iter_mut()
+                        .filter(|sweep| position < sweep.rows.len())
+                        .map(|sweep| precision::WrittenMatrix {
+                            v: row(&parts.v, sweep.rows[position] as usize - chunk_start),
+                            values: &mut sweep.matrix,
+                            packed: &mut sweep.packed_matrix,
+                            previous: &sweep.next_matrix,
+                        })
+                        .collect();
+                    plan.precision.round_written_matrices(&mut writes);
+                }
+                if query_recurrence.after() {
+                    if let Some(parts_query) = &parts_query {
+                        for sweep in sweeps
+                            .iter_mut()
+                            .filter(|sweep| position < sweep.rows.len())
+                        {
+                            let index = sweep.rows[position] as usize - chunk_start;
+                            let out_query =
+                                &mut sweep.outs_query[position * D_MODEL..(position + 1) * D_MODEL];
                             single_timestep_query_fast_into(
                                 row(&parts_query.r, index),
                                 row(&parts_query.k, index),
@@ -1147,53 +1357,37 @@ fn finish_layer_time_stage(output: LayerTimeStageOutput<'_>) {
                                 row(&parts_query.w, index),
                                 row(&parts_query.a, index),
                                 row(&parts_query.k_deformed, index),
-                                Some(&matrix),
+                                plan.streams[sweep.stream_index]
+                                    .key
+                                    .map(|_| sweep.matrix.as_slice()),
                                 out_query,
-                            )
+                            );
                         }
                     }
                 }
-                single_timestep_into(
-                    row(&parts.r, index),
-                    row(&parts.k, index),
-                    row(&parts.v, index),
-                    row(&parts.w, index),
-                    row(&parts.a, index),
-                    row(&parts.k_deformed, index),
-                    &matrix,
-                    out,
-                    &mut next_matrix,
-                );
-                std::mem::swap(&mut matrix, &mut next_matrix);
-                plan.precision.round_matrix(&mut matrix, &mut packed_matrix);
-                if query_recurrence.after() {
-                    if let Some(parts_query) = &parts_query {
-                        let out_query =
-                            &mut outs_query[position * D_MODEL..(position + 1) * D_MODEL];
-                        single_timestep_query_fast_into(
-                            row(&parts_query.r, index),
-                            row(&parts_query.k, index),
-                            row(&parts_query.v, index),
-                            row(&parts_query.w, index),
-                            row(&parts_query.a, index),
-                            row(&parts_query.k_deformed, index),
-                            plan.streams[stream_index].key.map(|_| matrix.as_slice()),
-                            out_query,
-                        );
+            }
+            sweeps
+                .into_iter()
+                .map(|sweep| {
+                    if plan.streams[sweep.stream_index].key.is_some() {
+                        let last = *sweep.rows.last().unwrap() as usize - chunk_start;
+                        sweep.layer_state.time = Some(TimeState {
+                            x_shift: row(&x_norm, last).to_vec(),
+                            matrix: sweep.matrix,
+                            packed_matrix: sweep.packed_matrix,
+                        });
                     }
-                }
-            }
-            if plan.streams[stream_index].key.is_some() {
-                let last = *stream_rows.last().unwrap() as usize - chunk_start;
-                layer_state.time = Some(TimeState {
-                    x_shift: row(&x_norm, last).to_vec(),
-                    matrix,
-                    packed_matrix,
-                });
-            }
-            Some((outs, outs_query))
+                    (sweep.stream_index, sweep.outs, sweep.outs_query)
+                })
+                .collect::<Vec<_>>()
         })
         .collect();
+    drop(groups);
+    let mut sweep_outs: Vec<Option<(Vec<f32>, Vec<f32>)>> = Vec::with_capacity(stream_count);
+    sweep_outs.resize_with(stream_count, || None);
+    for (stream_index, outs, outs_query) in group_outs.into_iter().flatten() {
+        sweep_outs[stream_index] = Some((outs, outs_query));
+    }
     for &stream_index in &chunk_layout.streams {
         let Some((outs, outs_query)) = &sweep_outs[stream_index] else {
             continue;
@@ -1795,5 +1989,28 @@ fn fill_time_mixed(
             x_shift[channel],
             lerp_values[lerp_offset + channel],
         );
+    }
+}
+
+#[cfg(all(test, target_arch = "aarch64", target_os = "macos"))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn larger_chunks_are_limited_to_multicore_big_state_rebuilds() {
+        for (threads, expected) in [
+            (1, BULK_CHUNK_ROWS),
+            (2, if SMALL_MODEL { BULK_CHUNK_ROWS } else { 16_384 }),
+        ] {
+            let pool = rayon::ThreadPoolBuilder::new()
+                .num_threads(threads)
+                .build()
+                .unwrap();
+            pool.install(|| {
+                assert_eq!(warm_up_chunk_rows(BULK_CHUNK_ROWS, false), BULK_CHUNK_ROWS);
+                assert_eq!(warm_up_chunk_rows(16_384, true), BULK_CHUNK_ROWS);
+                assert_eq!(warm_up_chunk_rows(16_384, false), expected);
+            });
+        }
     }
 }
