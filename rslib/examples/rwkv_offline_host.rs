@@ -71,7 +71,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     // "Rebuild RWKV State": a full replay must give the same scores again
     let before_rebuild = {
-        DecksService::deck_tree(&mut col, DeckTreeRequest { now: 0 }).ok();
+        let _ = DecksService::deck_tree(&mut col, DeckTreeRequest { now: 0 })?;
         all_scores(&mut col)?
     };
     let rebuilt = SchedulerService::rwkv_offline_instant_pass_step(
@@ -103,7 +103,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // and must give the same scores.
     let state_file = std::path::Path::new(&args[1]).with_extension("rwkv-offline");
     let before_reopen = {
-        instant_pass(&mut col)?;
+        let _ = instant_pass(&mut col)?;
         all_scores(&mut col)?
     };
     col.close(None)?;
@@ -112,7 +112,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     prepare_and_wait(&mut col, &args[2])?;
     let prepare_ms = start.elapsed().as_millis();
     let after_reopen = {
-        instant_pass(&mut col)?;
+        let _ = instant_pass(&mut col)?;
         all_scores(&mut col)?
     };
     println!(
@@ -358,7 +358,7 @@ fn calibration_check(
         first.predictions[..]
     );
 
-    SchedulerService::rwkv_offline_instant_pass_step(
+    let _ = SchedulerService::rwkv_offline_instant_pass_step(
         &mut col,
         RwkvOfflineInstantPassStepRequest {
             restart: true,
@@ -464,11 +464,11 @@ fn answer_check(
         )?;
     }
     let pass = instant_pass(&mut col)?;
-    DecksService::deck_tree(&mut col, DeckTreeRequest { now })?;
+    let _ = DecksService::deck_tree(&mut col, DeckTreeRequest { now })?;
     let incremental = all_scores(&mut col)?;
     std::thread::sleep(std::time::Duration::from_secs(20));
-    instant_pass(&mut col)?;
-    DecksService::deck_tree(&mut col, DeckTreeRequest { now })?;
+    let _ = instant_pass(&mut col)?;
+    let _ = DecksService::deck_tree(&mut col, DeckTreeRequest { now })?;
     report(
         "incremental vs itself 20 s later",
         &incremental,
@@ -494,8 +494,8 @@ fn answer_check(
         }
         let mut col = CollectionBuilder::new(col_path).build()?;
         prepare_and_wait(&mut col, model_path)?;
-        instant_pass(&mut col)?;
-        DecksService::deck_tree(&mut col, DeckTreeRequest { now })?;
+        let _ = instant_pass(&mut col)?;
+        let _ = DecksService::deck_tree(&mut col, DeckTreeRequest { now })?;
         let other = all_scores(&mut col)?;
         report(&format!("incremental vs {label}"), &incremental, &other);
         col.close(None)?;
@@ -505,7 +505,7 @@ fn answer_check(
     // rebuilt on its own thread; the deck list must not wait for it.
     let mut col = CollectionBuilder::new(col_path).build()?;
     prepare_and_wait(&mut col, model_path)?;
-    DecksService::deck_tree(&mut col, DeckTreeRequest { now })?;
+    let _ = DecksService::deck_tree(&mut col, DeckTreeRequest { now })?;
     let before_answer = all_scores(&mut col)?;
     let cid = answered[0];
     let states =
@@ -518,7 +518,7 @@ fn answer_check(
         2,
         now * 1000 + 100,
     )?;
-    DecksService::deck_tree(&mut col, DeckTreeRequest { now })?;
+    let _ = DecksService::deck_tree(&mut col, DeckTreeRequest { now })?;
     col.undo()?;
     // The app's ready poll can be the first call to see the changed history:
     // "not ready" while it rebuilds, not an error (it crashed the app, v36).
@@ -529,10 +529,10 @@ fn answer_check(
     );
     println!("status right after undo: not ready (rebuilding), ok");
     let started = Instant::now();
-    DecksService::deck_tree(&mut col, DeckTreeRequest { now })?;
+    let _ = DecksService::deck_tree(&mut col, DeckTreeRequest { now })?;
     let undo_ms = started.elapsed().as_millis();
     let started = Instant::now();
-    wait_ready(&mut col)?;
+    wait_ready(|| replay_status(&mut col))?;
     println!(
         "undo: deck list after {undo_ms} ms, rebuilt in the background in {} ms",
         started.elapsed().as_millis()
@@ -541,7 +541,7 @@ fn answer_check(
         undo_ms < 2_000,
         "deck list waited for the replay after undo"
     );
-    DecksService::deck_tree(&mut col, DeckTreeRequest { now })?;
+    let _ = DecksService::deck_tree(&mut col, DeckTreeRequest { now })?;
     report(
         "before the answer vs after its undo",
         &before_answer,
@@ -556,8 +556,8 @@ type Progress = anki_proto::scheduler::RwkvOfflineInstantPassProgress;
 
 /// The prepare call returns while the runtime is still being built on its own
 /// thread (as on the phone); this waits for it, so the checks see RWKV scores.
-fn prepare_and_wait(col: &mut Col, model_path: &str) -> anki::error::Result<()> {
-    SchedulerService::rwkv_prepare_offline(
+fn prepare_and_wait(col: &mut Col, model_path: &str) -> Result<(), Box<dyn std::error::Error>> {
+    let _ = SchedulerService::rwkv_prepare_offline(
         col,
         RwkvPrepareOfflineRequest {
             model_path: model_path.into(),
@@ -568,22 +568,27 @@ fn prepare_and_wait(col: &mut Col, model_path: &str) -> anki::error::Result<()> 
             single_model: std::env::var("KUMA3_RWKV_SINGLE_MODEL").is_ok(),
         },
     )?;
-    wait_ready(col)
+    wait_ready(|| replay_status(col))
 }
 
 /// Waits for a runtime being built on its own thread (after prepare or undo).
-/// A model that fails to load disables RWKV without a status of its own: give
-/// up after 10 minutes instead of waiting forever.
-fn wait_ready(col: &mut Col) -> anki::error::Result<()> {
+fn wait_ready(
+    mut poll: impl FnMut() -> anki::error::Result<Progress>,
+) -> Result<(), Box<dyn std::error::Error>> {
     let started = Instant::now();
-    while !replay_status(col)?.available {
-        assert!(
-            started.elapsed().as_secs() < 600,
-            "RWKV not ready after 10 minutes (did the model load?)"
-        );
+    loop {
+        let status = poll()?;
+        if !status.build_error.is_empty() {
+            return Err(status.build_error.into());
+        }
+        if status.available {
+            return Ok(());
+        }
+        if started.elapsed() >= std::time::Duration::from_secs(600) {
+            return Err("RWKV model did not become ready within ten minutes".into());
+        }
         std::thread::sleep(std::time::Duration::from_millis(20));
     }
-    Ok(())
 }
 
 fn replay_status(col: &mut Col) -> anki::error::Result<Progress> {
@@ -613,7 +618,7 @@ fn answer(
     rating: i32,
     answered_at_millis: i64,
 ) -> anki::error::Result<()> {
-    SchedulerService::answer_card(
+    let _ = SchedulerService::answer_card(
         col,
         anki_proto::scheduler::CardAnswer {
             card_id,
@@ -686,7 +691,7 @@ fn lag_check(
     };
     for index in 0..answers {
         let start = Instant::now();
-        let queued = SchedulerService::get_queued_cards(&mut col, request.clone())?;
+        let queued = SchedulerService::get_queued_cards(&mut col, request)?;
         let fetch_ms = start.elapsed().as_millis();
         let Some(card) = queued.cards.first() else {
             println!(
@@ -716,7 +721,7 @@ fn lag_check(
         );
     }
     let start = Instant::now();
-    DecksService::deck_tree(&mut col, DeckTreeRequest { now: now + 30 })?;
+    let _ = DecksService::deck_tree(&mut col, DeckTreeRequest { now: now + 30 })?;
     println!("LAG deck list after: {} ms", start.elapsed().as_millis());
     Ok(())
 }
@@ -750,7 +755,7 @@ fn probe_check(
         let tree_ms = start.elapsed().as_millis();
         let start = Instant::now();
         // the deck list's forecast line (RwkvForecast.kt OFFSETS)
-        SchedulerService::rwkv_offline_forecast(
+        let _ = SchedulerService::rwkv_offline_forecast(
             &mut col,
             RwkvOfflineForecastRequest {
                 search: String::new(),
@@ -759,7 +764,7 @@ fn probe_check(
         )?;
         let forecast_ms = start.elapsed().as_millis();
         let start = Instant::now();
-        SchedulerService::rwkv_offline_forecast(
+        let _ = SchedulerService::rwkv_offline_forecast(
             &mut col,
             RwkvOfflineForecastRequest {
                 search: String::new(),
@@ -772,7 +777,7 @@ fn probe_check(
         );
         let listed = tree_review_count(&tree, deck);
         let start = Instant::now();
-        let queued = SchedulerService::get_queued_cards(&mut col, request.clone())?;
+        let queued = SchedulerService::get_queued_cards(&mut col, request)?;
         let queue_ms = start.elapsed().as_millis();
         let top = queued.cards.first().map(|c| c.card.as_ref().unwrap().id);
         println!(
@@ -882,7 +887,7 @@ fn use_curve(col: &mut Col, deck: i64, on: bool) -> Result<(), Box<dyn std::erro
     let mut config: serde_json::Value = serde_json::from_slice(&json.json)?;
     config["rwkvReviewEnabled"] = on.into();
     config["rwkvReviewInstantOrderEnabled"] = false.into();
-    DeckConfigService::add_or_update_deck_config_legacy(
+    let _ = DeckConfigService::add_or_update_deck_config_legacy(
         col,
         anki_proto::generic::Json {
             json: serde_json::to_vec(&config)?,
@@ -968,7 +973,7 @@ fn approx_check(
     config["rwkvReviewEnabled"] = true.into();
     config["rwkvReviewInstantOrderEnabled"] = true.into();
     config["rwkvReviewCandidateRefreshEnabled"] = on.into();
-    DeckConfigService::add_or_update_deck_config_legacy(
+    let _ = DeckConfigService::add_or_update_deck_config_legacy(
         &mut col,
         anki_proto::generic::Json {
             json: serde_json::to_vec(&config)?,
@@ -990,7 +995,7 @@ fn approx_check(
     let mut passed = std::collections::HashSet::new();
     let (mut unchanged, mut repeats) = (0, 0);
     for index in 0..answers {
-        let queued = SchedulerService::get_queued_cards(&mut col, request.clone())?;
+        let queued = SchedulerService::get_queued_cards(&mut col, request)?;
         let Some(card) = queued.cards.first() else {
             println!("APPROX {index}: queue empty");
             break;
@@ -1036,4 +1041,31 @@ fn approx_check(
     }
     println!("APPROX done: {unchanged} unchanged, {repeats} repeats");
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reports_failed_model_build() {
+        let mut failed = Some(Progress {
+            build_error: "fixture model load failed".into(),
+            ..Default::default()
+        });
+        let error =
+            wait_ready(|| Ok(failed.take().expect("polled a failed build again"))).unwrap_err();
+        assert_eq!(error.to_string(), "fixture model load failed");
+    }
+
+    #[test]
+    fn waits_for_pending_build() {
+        let ready = Progress {
+            available: true,
+            ..Default::default()
+        };
+        let mut states = [Progress::default(), ready].into_iter();
+        wait_ready(|| Ok(states.next().expect("polled a ready build again"))).unwrap();
+        assert!(states.next().is_none());
+    }
 }
