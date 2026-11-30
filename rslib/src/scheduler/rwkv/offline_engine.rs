@@ -46,12 +46,39 @@ fn is_small_model(weights: &[u8]) -> bool {
     weights.windows(12).any(|name| name == b"gru_w_weight")
 }
 
+fn small_rank(rank: crate::rwkv::RankSchedule) -> rwkv_small::RankSchedule {
+    rwkv_small::RankSchedule {
+        low: rank.low,
+        switch: rank.switch,
+        high: rank.high,
+    }
+}
+
 fn small_precision(precision: StatePrecision) -> rwkv_small::StatePrecision {
     match precision {
         StatePrecision::F32 => rwkv_small::StatePrecision::F32,
         StatePrecision::Int8 => rwkv_small::StatePrecision::Int8,
         StatePrecision::Int4 => rwkv_small::StatePrecision::Int4,
         StatePrecision::Int4CardsInt8Notes => rwkv_small::StatePrecision::Int4CardsInt8Notes,
+        StatePrecision::Int8Compact => rwkv_small::StatePrecision::Int8Compact,
+        StatePrecision::Int4Compact => rwkv_small::StatePrecision::Int4Compact,
+        StatePrecision::CompactCardsInt8 => rwkv_small::StatePrecision::CompactCardsInt8,
+        StatePrecision::CompactCardsInt4 => rwkv_small::StatePrecision::CompactCardsInt4,
+        StatePrecision::LowRankInt8(rank) => {
+            rwkv_small::StatePrecision::LowRankInt8(small_rank(rank))
+        }
+        StatePrecision::LowRankInt6(rank) => {
+            rwkv_small::StatePrecision::LowRankInt6(small_rank(rank))
+        }
+        StatePrecision::CompactLowRank(rank) => {
+            rwkv_small::StatePrecision::CompactLowRank(small_rank(rank))
+        }
+        StatePrecision::CompactLowRankInt6(rank) => {
+            rwkv_small::StatePrecision::CompactLowRankInt6(small_rank(rank))
+        }
+        StatePrecision::CompactLowRankBySize(rank) => {
+            rwkv_small::StatePrecision::CompactLowRankBySize(small_rank(rank))
+        }
     }
 }
 

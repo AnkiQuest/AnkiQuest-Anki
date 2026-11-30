@@ -66,8 +66,12 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
         return readFsrs7SchedulingPenaltySettings($auxData).enableSchedulingPenalties;
     }
     function setPenalties(enabled: boolean): void {
-        const updated = withFsrs7SchedulingPenaltySettings($auxData, { enableSchedulingPenalties: enabled });
-        if (updated) auxData.set(updated);
+        const updated = withFsrs7SchedulingPenaltySettings($auxData, {
+            enableSchedulingPenalties: enabled,
+        });
+        if (updated) {
+            auxData.set(updated);
+        }
     }
     const defaults = state.defaults;
     const fsrsReschedule = state.fsrsReschedule;
@@ -253,7 +257,9 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
                         numOfRelearningSteps: numOfRelearningStepsInDay,
                         healthCheck: $healthCheck,
                         fsrsVersion: $config.fsrsVersion,
-                        enableSchedulingPenalties: $config.fsrsVersion === DeckConfig_Config_FsrsVersion.SEVEN && getPenalties(),
+                        enableSchedulingPenalties:
+                            $config.fsrsVersion ===
+                                DeckConfig_Config_FsrsVersion.SEVEN && getPenalties(),
                         dynamicDesiredRetentionEnabled:
                             $config.fsrsDynamicDesiredRetentionEnabled,
                     });
@@ -440,7 +446,10 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
     />
 
     {#if $config.fsrsVersion === DeckConfig_Config_FsrsVersion.SEVEN}
-        <SwitchRow bind:value={getPenalties, setPenalties} defaultValue={DEFAULT_FSRS7_SCHEDULING_PENALTIES}>
+        <SwitchRow
+            bind:value={getPenalties, setPenalties}
+            defaultValue={DEFAULT_FSRS7_SCHEDULING_PENALTIES}
+        >
             <SettingTitle>{tr.deckConfigFsrs7SchedulingPenalties()}</SettingTitle>
         </SwitchRow>
     {/if}
