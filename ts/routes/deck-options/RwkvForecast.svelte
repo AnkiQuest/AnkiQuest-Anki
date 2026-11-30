@@ -21,6 +21,7 @@ for a typed DR the minimum is estimated (see minimumAt).
         RwkvOfflineForecastResponse,
     } from "@generated/anki/scheduler_pb";
     import { postProto } from "@generated/post";
+    import * as tr from "@generated/ftl";
     import { onDestroy } from "svelte";
 
     /** The preset's name, escaped for a search. */
@@ -36,7 +37,7 @@ for a typed DR the minimum is estimated (see minimumAt).
 
     type Card = { recall: number; target: number; minimum: boolean; waiting: boolean };
     let cards: Card[] | null = null;
-    let status = "computing…";
+    let status = tr.deckConfigRwkvStatusCalculating();
     // while RWKV loads (no runtime yet, no error): ask again every POLL_MS
     const POLL_MS = 2000;
     const MAX_TRIES = 150;
@@ -55,40 +56,48 @@ for a typed DR the minimum is estimated (see minimumAt).
                 RwkvOfflineForecastResponse,
                 { signal, alertOnError: false },
             );
-            if (signal.aborted) return;
+            if (signal.aborted) {
+                return;
+            }
             if (!reply.available) {
                 cards = null;
                 if (reply.buildError) {
-                    status = `RWKV failed to load: ${reply.buildError}. Save the options to retry.`;
+                    status = tr.deckConfigRwkvStatusFailed({ error: reply.buildError });
                 } else {
                     // the forecast call starts the build; ask again until it is in
-                    status = "RWKV is loading on this device…";
+                    status = tr.deckConfigRwkvStatusLoading();
                     if (tries++ < MAX_TRIES) {
                         clearTimeout(timer);
                         timer = setTimeout(() => void load(search, signal), POLL_MS);
                     } else {
-                        status = "RWKV is unavailable on this device.";
+                        status = tr.deckConfigRwkvStatusUnavailable();
                     }
                 }
                 return;
             }
-            cards = reply.cards.map((c) => ({
-                recall: c.recall[0],
-                target: c.targetRetention,
-                minimum: c.minimumToday,
-                waiting: c.waiting,
-            }));
-            status = cards.length ? "" : "no RWKV review cards use this preset";
+            cards = reply.cards
+                .filter((c) => c.recall.length > 0)
+                .map((c) => ({
+                    recall: c.recall[0],
+                    target: c.targetRetention,
+                    minimum: c.minimumToday,
+                    waiting: c.waiting,
+                }));
+            status = cards.length ? "" : tr.deckConfigRwkvForecastEmpty();
         } catch (error) {
-            if (signal.aborted) return;
+            if (signal.aborted) {
+                return;
+            }
             cards = null;
-            status = `forecast unavailable: ${error}`;
+            status = tr.deckConfigRwkvForecastError({ error: String(error) });
         }
     }
 
     // a function, so the reactive statement depends on presetSearch only (not timer/tries)
     function restart(search: string): void {
         tries = 0;
+        cards = null;
+        status = tr.deckConfigRwkvStatusCalculating();
         clearTimeout(timer);
         request?.abort();
         request = new AbortController();
@@ -106,8 +115,8 @@ for a typed DR the minimum is estimated (see minimumAt).
      * filled with the lowest-recall cards that are not due at `target`.
      * ponytail: per preset, ignores parent decks' own minimums; exact only at the current DR.
      */
-    function minimumAt(list: Card[], target: number): Set<Card> {
-        if (list.every((c) => Math.abs(c.target - target) < 1e-4)) {
+    function minimumAt(list: Card[], target: number | null): Set<Card> {
+        if (target === null || list.every((c) => Math.abs(c.target - target) < 1e-4)) {
             return new Set(list.filter((c) => c.minimum));
         }
         const added = list.filter((c) => c.minimum).length;
@@ -136,8 +145,14 @@ for a typed DR the minimum is estimated (see minimumAt).
     }
 
     function counts(list: Card[], target: number | null): Record<string, number> {
-        const minimum = minimumAt(list, target ?? list[0].target);
-        const out: Record<string, number> = { due: 0, minimum: 0, near: 0, safe: 0, waiting: 0 };
+        const minimum = minimumAt(list, target);
+        const out: Record<string, number> = {
+            due: 0,
+            minimum: 0,
+            near: 0,
+            safe: 0,
+            waiting: 0,
+        };
         for (const c of list) {
             const t = target ?? c.target;
             out[kind(c, t, minimum)] += 1;
@@ -174,7 +189,13 @@ for a typed DR the minimum is estimated (see minimumAt).
     }
 
     function dueCell(n: Record<string, number>): string {
-        return n.waiting ? `${n.due} (${n.due - n.waiting} + ${n.waiting} waiting)` : `${n.due}`;
+        return n.waiting
+            ? tr.deckConfigRwkvForecastWaiting({
+                  total: n.due,
+                  readyCount: n.due - n.waiting,
+                  waitingCount: n.waiting,
+              })
+            : n.due.toLocaleString();
     }
 
     $: current = cards?.length ? counts(cards, null) : null;
@@ -188,11 +209,13 @@ for a typed DR the minimum is estimated (see minimumAt).
 
 <div class="rwkv-forecast ms-1 me-1">
     <div class="title">
-        RWKV review cards now
+        {tr.deckConfigRwkvForecastHeading()}
         <span class="note">
             {#if cards?.length}
-                ({cards.length} cards, if you stop reviewing now; near = within {NEAR_MARGIN *
-                    100} points; minimum = added to reach minimum reviews per day)
+                {tr.deckConfigRwkvForecastSummary({
+                    count: cards.length,
+                    amount: NEAR_MARGIN * 100,
+                })}
             {:else}
                 {status}
             {/if}
@@ -203,26 +226,36 @@ for a typed DR the minimum is estimated (see minimumAt).
             <thead>
                 <tr>
                     <th></th>
-                    <th>Current DR ({currentLabel})</th>
-                    <th>Selected DR ({(selected * 100).toFixed(2)}%)</th>
+                    <th>
+                        {tr.deckConfigRwkvForecastCurrent({ retention: currentLabel })}
+                    </th>
+                    <th>
+                        {tr.deckConfigRwkvForecastSelected({
+                            retention: `${(selected * 100).toFixed(2)}%`,
+                        })}
+                    </th>
                 </tr>
             </thead>
             <tbody>
                 <tr>
-                    <th class="due">due</th>
+                    <th class="due">{tr.deckConfigRwkvForecastDue()}</th>
                     <td>{dueCell(current)}</td>
                     <td>{dueCell(chosen)}</td>
                 </tr>
                 {#if current.minimum || chosen.minimum}
                     <tr>
-                        <th class="minimum">minimum</th>
+                        <th class="minimum">{tr.deckConfigRwkvForecastMinimum()}</th>
                         <td>{current.minimum}</td>
                         <td>{chosen.minimum}</td>
                     </tr>
                 {/if}
                 {#each ["near", "safe"] as k}
                     <tr>
-                        <th class={k}>{k}</th>
+                        <th class={k}>
+                            {k === "near"
+                                ? tr.deckConfigRwkvForecastNear()
+                                : tr.deckConfigRwkvForecastSafe()}
+                        </th>
                         <td>{current[k]}</td>
                         <td>{chosen[k]}</td>
                     </tr>

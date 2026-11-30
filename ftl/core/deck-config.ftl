@@ -949,3 +949,23 @@ deck-config-fsrs-on-all-clients =
     Please ensure all of your Anki clients are Anki(Mobile) 23.10+ or AnkiDroid 2.17+. FSRS will
     not work correctly if one of your clients is older.
 deck-config-optimize-all-tip = You can optimize all presets at once by using the dropdown button next to "Save".
+
+deck-config-rwkv-forecast-heading = RWKV review forecast
+deck-config-rwkv-forecast-summary = If you stop studying now, { $count } cards are included. Near means within { $amount } percentage points of the target. Minimum counts extra cards needed to meet your daily minimum.
+deck-config-rwkv-forecast-current = Current retention ({ $retention })
+deck-config-rwkv-forecast-selected = Selected retention ({ $retention })
+deck-config-rwkv-forecast-due = Due
+deck-config-rwkv-forecast-minimum = Minimum
+deck-config-rwkv-forecast-near = Near
+deck-config-rwkv-forecast-safe = Safe
+deck-config-rwkv-forecast-waiting = { $total } ({ $ready_count } ready, { $waiting_count } waiting)
+deck-config-rwkv-forecast-empty = No RWKV review cards use this preset.
+deck-config-rwkv-forecast-error = The forecast is unavailable. { $error }
+deck-config-rwkv-status-calculating = Calculating…
+deck-config-rwkv-status-loading = RWKV is loading on this device…
+deck-config-rwkv-status-progress = RWKV has loaded { $current_count } of { $total } reviews.
+deck-config-rwkv-status-active = RWKV is active. Reviews processed: { $reviews }.
+deck-config-rwkv-status-scored = RWKV is active. Reviews processed: { $reviews }. Cards scored: { $cards }.
+deck-config-rwkv-status-failed = RWKV could not load. { $error }. Save the options to retry.
+deck-config-rwkv-status-unavailable = RWKV is unavailable on this device.
+deck-config-rwkv-status-error = The RWKV status is unavailable. { $error }

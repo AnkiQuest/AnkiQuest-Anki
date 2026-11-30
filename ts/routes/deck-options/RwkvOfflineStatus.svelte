@@ -4,6 +4,7 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
 -->
 <script lang="ts">
     import { rwkvOfflineInstantPassStep } from "@generated/backend";
+    import * as tr from "@generated/ftl";
     import { onMount } from "svelte";
 
     let status = "";
@@ -19,24 +20,35 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
                     { restart: false, statusOnly: true },
                     { signal: controller.signal, alertOnError: false },
                 );
-                if (controller.signal.aborted) return;
+                if (controller.signal.aborted) {
+                    return;
+                }
                 if (p.available) {
-                    const reviews = p.reviewsAbsorbed.toLocaleString();
+                    const reviews = Number(p.reviewsAbsorbed);
                     status = p.scored
-                        ? `RWKV is active: ${reviews} reviews absorbed, ${p.scored.toLocaleString()} cards scored.`
-                        : `RWKV is active: ${reviews} reviews absorbed.`;
+                        ? tr.deckConfigRwkvStatusScored({
+                              reviews,
+                              cards: Number(p.scored),
+                          })
+                        : tr.deckConfigRwkvStatusActive({ reviews });
                 } else if (p.buildError) {
-                    status = `RWKV failed to load: ${p.buildError}. Save the options to retry.`;
+                    status = tr.deckConfigRwkvStatusFailed({ error: p.buildError });
                 } else if (remaining-- > 0) {
-                    status = p.replayTotal > 0n
-                        ? `RWKV is loading (${p.replayDone.toLocaleString()} / ${p.replayTotal.toLocaleString()} reviews).`
-                        : "RWKV is loading on this device…";
+                    status =
+                        p.replayTotal > 0n
+                            ? tr.deckConfigRwkvStatusProgress({
+                                  currentCount: Number(p.replayDone),
+                                  total: Number(p.replayTotal),
+                              })
+                            : tr.deckConfigRwkvStatusLoading();
                     timer = setTimeout(refresh, 2000);
                 } else {
-                    status = "RWKV is unavailable on this device.";
+                    status = tr.deckConfigRwkvStatusUnavailable();
                 }
             } catch (error) {
-                if (!controller.signal.aborted) status = `RWKV status unavailable: ${error}`;
+                if (!controller.signal.aborted) {
+                    status = tr.deckConfigRwkvStatusError({ error: String(error) });
+                }
             }
         }
 

@@ -414,7 +414,10 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
 
 {#if !isDesktop() && usesRwkv($config)}
     <RwkvOfflineStatus />
-    <RwkvForecast presetSearch={$presetName.replace(/([\\"])/g, "\\$1")} selected={effectiveDesiredRetention} />
+    <RwkvForecast
+        presetSearch={$presetName.replace(/([\\"])/g, "\\$1")}
+        selected={effectiveDesiredRetention}
+    />
 {/if}
 
 <Warning warning={desiredRetentionChangeInfo} className={"alert-info two-line"} />

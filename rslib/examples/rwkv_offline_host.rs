@@ -4,8 +4,9 @@
 //! Host check of the offline RWKV layer: prepares a collection the way
 //! AnkiDroid does, builds deck counts, and prints each scored card.
 //!
-//! Run with a closed test collection and a user-supplied model. All changes are made in a temporary copy.
-//! Usage: cargo run -p anki --example rwkv_offline_host -- <collection.anki2> <model.bin> [out.csv]
+//! Run with a closed test collection and a user-supplied model. All changes are
+//! made in a temporary copy. Usage: cargo run -p anki --example
+//! rwkv_offline_host -- <collection.anki2> <model.bin> [out.csv]
 
 use std::env;
 use std::fs::File;
@@ -29,17 +30,22 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // Run every write, undo, and restart on a private copy of the fixture.
     // A collection with a live journal is not a standalone SQLite snapshot.
     let fixture = std::path::Path::new(&args[1]);
-    if !fixture.is_file() || ["-wal", "-journal"].iter().any(|suffix| {
-        let mut path = fixture.as_os_str().to_owned();
-        path.push(suffix);
-        std::path::Path::new(&path).exists()
-    }) {
+    if !fixture.is_file()
+        || ["-wal", "-journal"].iter().any(|suffix| {
+            let mut path = fixture.as_os_str().to_owned();
+            path.push(suffix);
+            std::path::Path::new(&path).exists()
+        })
+    {
         return Err("supply a closed, checkpointed collection fixture".into());
     }
     let copy = tempfile::tempdir()?;
     let collection = copy.path().join("collection.anki2");
     std::fs::copy(fixture, &collection)?;
-    args[1] = collection.to_str().ok_or("temporary path is not UTF-8")?.to_owned();
+    args[1] = collection
+        .to_str()
+        .ok_or("temporary path is not UTF-8")?
+        .to_owned();
     let mut col = CollectionBuilder::new(&args[1]).build()?;
 
     let start = Instant::now();
@@ -997,10 +1003,24 @@ fn approx_check(
         let good = index % 2 == 1;
         let before = show(&mut col, cid)?;
         if good {
-            answer(&mut col, cid, &states, states.good.clone(), 2, (now + index) * 1000)?;
+            answer(
+                &mut col,
+                cid,
+                &states,
+                states.good.clone(),
+                2,
+                (now + index) * 1000,
+            )?;
             passed.insert(cid);
         } else {
-            answer(&mut col, cid, &states, states.again.clone(), 0, (now + index) * 1000)?;
+            answer(
+                &mut col,
+                cid,
+                &states,
+                states.again.clone(),
+                0,
+                (now + index) * 1000,
+            )?;
         }
         let after = show(&mut col, cid)?;
         if before == after {
