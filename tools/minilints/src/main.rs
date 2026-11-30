@@ -159,7 +159,15 @@ impl LintContext {
             }
         }
 
-        let all_contributors = git_stdout(&["log", "--pretty=format:%ae", "CONTRIBUTORS"])?;
+        let fork_roster = use_ankiquest_roster(
+            env::var("GITHUB_REPOSITORY").ok().as_deref(),
+            Path::new("ANKIQUEST_CONTRIBUTORS.md").is_file(),
+        );
+        let mut paths = vec!["log", "--pretty=format:%ae", "--", "CONTRIBUTORS"];
+        if fork_roster {
+            paths.push("ANKIQUEST_CONTRIBUTORS.md");
+        }
+        let all_contributors = git_stdout(&paths)?;
         let all_contributors = all_contributors.lines().collect::<HashSet<&str>>();
         let normalized_contributors: HashSet<&str> = all_contributors
             .iter()
@@ -209,11 +217,14 @@ impl LintContext {
                 .join(" or ")
         );
 
+        let roster = if fork_roster {
+            "ANKIQUEST_CONTRIBUTORS.md"
+        } else {
+            "CONTRIBUTORS"
+        };
         println!(
-            "\nPlease make sure you modify the CONTRIBUTORS file using the email address you \
-                are committing from. If you have GitHub configured to hide your email address, \
-                you may need to make a change to the CONTRIBUTORS file using the GitHub UI, \
-                then try again."
+            "Add your name to {roster} using the Git identity on this contribution. \
+             If GitHub hides your email address, you can edit {roster} using its web interface."
         );
 
         std::process::exit(1);
@@ -249,6 +260,11 @@ impl LintContext {
         }
         Ok(())
     }
+}
+
+fn use_ankiquest_roster(repository: Option<&str>, roster_exists: bool) -> bool {
+    roster_exists
+        && repository.is_none_or(|name| name.eq_ignore_ascii_case("AnkiQuest/AnkiQuest-Anki"))
 }
 
 fn git_stdout(args: &[&str]) -> Result<String> {
@@ -373,4 +389,22 @@ fn generate_ts_licenses() -> Result<String> {
     let output = Command::run_with_output([yarn, "run", "generate-licenses"])?;
 
     Ok(output.stdout)
+}
+
+#[cfg(test)]
+mod contributor_tests {
+    use super::use_ankiquest_roster;
+
+    #[test]
+    fn fork_roster_is_local_to_ankiquest() {
+        assert!(use_ankiquest_roster(Some("AnkiQuest/AnkiQuest-Anki"), true));
+        assert!(use_ankiquest_roster(None, true));
+        assert!(!use_ankiquest_roster(Some("ankitects/anki"), true));
+        assert!(!use_ankiquest_roster(Some("example/anki"), true));
+        assert!(!use_ankiquest_roster(
+            Some("AnkiQuest/AnkiQuest-Anki"),
+            false
+        ));
+        assert!(!use_ankiquest_roster(None, false));
+    }
 }
