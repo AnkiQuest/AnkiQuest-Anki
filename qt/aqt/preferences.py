@@ -16,7 +16,7 @@ from anki.collection import OpChanges
 from anki.utils import is_mac
 from aqt import AnkiQt
 from aqt.ankihub import ankihub_login, ankihub_logout
-from aqt.donation_campaign import AUTO_UPLOAD
+from aqt.donation_campaign import AUTO_UPLOAD, RELAY_CONSENT
 from aqt.operations.collection import set_preferences
 from aqt.profiles import VideoDriver
 from aqt.qt import *
@@ -227,6 +227,7 @@ class Preferences(QDialog):
         self.update_network()
         if self.prof is not None and not self.form.campaign_monthly.isChecked():
             self.prof.pop(AUTO_UPLOAD, None)
+            self.prof.pop(RELAY_CONSENT, None)
 
     # Profile: network
     ######################################################################

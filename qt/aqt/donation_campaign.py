@@ -208,6 +208,7 @@ class CampaignDialog(QDialog):
             return True
         if result == self.STOP_REMINDERS:
             profile.pop(AUTO_UPLOAD, None)
+            profile.pop(RELAY_CONSENT, None)
             profile[REMINDER] = None
         elif profile.get(REMINDER, 0) is not None:
             profile[REMINDER] = int_time() + 86_400
