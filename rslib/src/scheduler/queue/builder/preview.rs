@@ -3,6 +3,7 @@
 
 use std::collections::BTreeSet;
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use anki_proto::deck_config::preview_study_session_request::Source;
 use anki_proto::deck_config::study_session_preview::Card as PreviewCard;
@@ -19,6 +20,7 @@ use crate::card::CardQueue;
 use crate::card::CardType;
 use crate::cloze::strip_clozes;
 use crate::collection::CollectionBuilder;
+use crate::collection::RwkvReviewQueueScoreEntry;
 use crate::deckconfig::update_deck_limits;
 use crate::deckconfig::UpdateDeckConfigsRequest;
 use crate::decks::limits::LimitKind;
@@ -95,12 +97,12 @@ impl Collection {
                 .new_card_gather_field;
             let mut example = example_collection(source, field)?;
             draft.target_deck_id = DeckId(1);
-            return example.preview_current_queue(&draft);
+            return example.preview_current_queue(&draft, |_, _| None);
         }
         // The queue builder uses a temporary active_decks table. Restore its
         // previous contents even when previewing another deck or gathering fails.
         self.storage.begin_rust_trx()?;
-        let result = self.preview_current_queue(&draft);
+        let result = self.preview_current_queue(&draft, Self::offline_preview_scores);
         self.storage.rollback_rust_trx()?;
         self.storage.commit_rust_trx()?;
         result
@@ -109,8 +111,18 @@ impl Collection {
     fn preview_current_queue(
         &mut self,
         draft: &UpdateDeckConfigsRequest,
+        load_scores: impl FnOnce(
+            &mut Collection,
+            &Deck,
+        ) -> Option<HashMap<CardId, RwkvReviewQueueScoreEntry>>,
     ) -> Result<StudySessionPreview> {
         let mut builder = QueueBuilder::with_options(self, draft.target_deck_id, Some(draft))?;
+        if builder.context.sort_options.uses_rwkv_review_order()
+            && builder.context.rwkv_review_queue_scores.is_none()
+        {
+            builder.context.rwkv_review_queue_scores =
+                load_scores(self, &builder.context.root_deck).map(Arc::new);
+        }
         self.storage
             .update_active_decks(&builder.context.root_deck)?;
         builder.gather_cards(self)?;
@@ -530,6 +542,46 @@ mod tests {
             .map(|card| card.card.id)
             .collect();
         assert_eq!(reviewer, [due, new, minimum]);
+        Ok(())
+    }
+
+    #[test]
+    fn cold_preview_uses_target_scores_and_preserves_the_reviewers_deck() -> Result<()> {
+        let mut col = Collection::new();
+        let first = CardAdder::new().due_dates(["0"]).add(&mut col)[0].id;
+        let second = CardAdder::new().due_dates(["0"]).add(&mut col)[0].id;
+        let active = DeckAdder::new("Active").add(&mut col);
+        let today = col.timing_today()?.days_elapsed;
+        col.set_rwkv_review_queue_scores(active.id, HashMap::from([(first, 0.9)]))?;
+        let active_scores = col.rwkv_review_queue_scores(active.id, today).unwrap();
+        let mut preset = col.get_deck_config(DeckConfigId(1), false)?.unwrap();
+        preset.inner.review_order = ReviewCardOrder::RetrievabilityAscending as i32;
+        preset.inner.rwkv_review_instant_order_enabled = true;
+        let mut draft: UpdateDeckConfigsRequest = Options {
+            target_deck_id: 1,
+            configs: vec![preset.into()],
+            ..Default::default()
+        }
+        .into();
+
+        let preview = col.preview_current_queue(&draft, |_, target| {
+            assert_eq!(target.id, DeckId(1));
+            Some(HashMap::from([
+                (first, RwkvReviewQueueScoreEntry::new(0.4)),
+                (second, RwkvReviewQueueScoreEntry::new(0.1)),
+            ]))
+        })?;
+        assert!(preview.has_rwkv_scores);
+        assert_eq!(preview.cards[0].id, second.0);
+        assert!(Arc::ptr_eq(
+            &active_scores,
+            &col.rwkv_review_queue_scores(active.id, today).unwrap()
+        ));
+
+        draft.configs[0].inner.rwkv_review_instant_order_enabled = false;
+        let preview =
+            col.preview_current_queue(&draft, |_, _| panic!("Instant ordering is off"))?;
+        assert!(!preview.has_rwkv_scores);
         Ok(())
     }
 
