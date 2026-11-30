@@ -183,6 +183,7 @@ class AnkiQt(QMainWindow):
     ) -> None:
         QMainWindow.__init__(self)
         self.backend = backend
+        self._unload_profile_and_exit_pending = False
         self.state: MainWindowState = "startup"
         self.opts = opts
         self.col: Collection | None = None
@@ -500,11 +501,17 @@ class AnkiQt(QMainWindow):
         self.taskman.run_in_background(downgrade, on_done)
 
     def loadProfile(self, onsuccess: Callable | None = None) -> None:
+        self._unload_profile_and_exit_pending = False
         if not self.loadCollection():
             return
 
         self.setup_sound()
         self.flags = FlagManager(self)
+        profile_ready: Future[None] = Future()
+        if not self.safeMode and not self.restoring_backup:
+            from aqt.donation_campaign import check_campaign
+
+            check_campaign(self, profile_ready=profile_ready)
         # show main window
         restoreGeom(self, "mainWindow")
         restoreState(self, "mainWindow")
@@ -528,6 +535,7 @@ class AnkiQt(QMainWindow):
                 self._refresh_after_sync()
             if onsuccess:
                 onsuccess()
+            profile_ready.set_result(None)
             if self.safeMode:
                 # Disable all experiments in safe mode
                 self.col._experiments = {}
@@ -566,6 +574,8 @@ class AnkiQt(QMainWindow):
         self.maybe_auto_sync_on_open_close(_onsuccess)
 
     def unloadProfile(self, onsuccess: Callable) -> None:
+        self._unload_profile_and_exit_pending = True
+
         def callback() -> None:
             self._unloadProfile()
             onsuccess()
@@ -1437,6 +1447,10 @@ title="{}" {}>{}</button>""".format(
         qconnect(m.action_create_backup.triggered, self.on_create_backup_now)
         qconnect(m.action_open_backup.triggered, self.onOpenBackup)
         qconnect(m.actionExit.triggered, self.close)
+
+        from aqt.donation_campaign import setup_support_menu
+
+        setup_support_menu(self)
 
         # Help
         qconnect(m.actionDocumentation.triggered, self.onDocumentation)

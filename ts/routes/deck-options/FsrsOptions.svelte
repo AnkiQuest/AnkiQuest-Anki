@@ -23,6 +23,12 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
     import GlobalLabel from "./GlobalLabel.svelte";
     import { commitEditing, fsrsParams, type DeckOptionsState, ValueTab } from "./lib";
     import { usesRwkv } from "./scheduler-choice";
+    import { DeckConfig_Config_FsrsVersion } from "@generated/anki/deck_config_pb";
+    import {
+        DEFAULT_FSRS7_SCHEDULING_PENALTIES,
+        readFsrs7SchedulingPenaltySettings,
+        withFsrs7SchedulingPenaltySettings,
+    } from "./fsrs-scheduling-penalty-settings";
     import SpinBoxFloatRow from "./SpinBoxFloatRow.svelte";
     import Warning from "./Warning.svelte";
     import ParamsInputRow from "./ParamsInputRow.svelte";
@@ -55,6 +61,14 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
     }
 
     const config = state.currentConfig;
+    const auxData = state.currentAuxData;
+    function getPenalties(): boolean {
+        return readFsrs7SchedulingPenaltySettings($auxData).enableSchedulingPenalties;
+    }
+    function setPenalties(enabled: boolean): void {
+        const updated = withFsrs7SchedulingPenaltySettings($auxData, { enableSchedulingPenalties: enabled });
+        if (updated) auxData.set(updated);
+    }
     const defaults = state.defaults;
     const fsrsReschedule = state.fsrsReschedule;
     const daysSinceLastOptimization = state.daysSinceLastOptimization;
@@ -238,6 +252,8 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
                         currentParams: params,
                         numOfRelearningSteps: numOfRelearningStepsInDay,
                         healthCheck: $healthCheck,
+                        fsrsVersion: $config.fsrsVersion,
+                        enableSchedulingPenalties: $config.fsrsVersion === DeckConfig_Config_FsrsVersion.SEVEN && getPenalties(),
                         dynamicDesiredRetentionEnabled:
                             $config.fsrsDynamicDesiredRetentionEnabled,
                     });
@@ -422,6 +438,12 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
         bind:value={$config.paramSearch}
         placeholder={defaultparamSearch}
     />
+
+    {#if $config.fsrsVersion === DeckConfig_Config_FsrsVersion.SEVEN}
+        <SwitchRow bind:value={getPenalties, setPenalties} defaultValue={DEFAULT_FSRS7_SCHEDULING_PENALTIES}>
+            <SettingTitle>{tr.deckConfigFsrs7SchedulingPenalties()}</SettingTitle>
+        </SwitchRow>
+    {/if}
 
     <SwitchRow bind:value={$fsrsReschedule} defaultValue={false}>
         <SettingTitle on:click={() => openHelpModal("rescheduleCardsOnChange")}>
