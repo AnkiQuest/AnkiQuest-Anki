@@ -23,6 +23,9 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
     import GlobalLabel from "./GlobalLabel.svelte";
     import { commitEditing, fsrsParams, type DeckOptionsState, ValueTab } from "./lib";
     import { usesRwkv } from "./scheduler-choice";
+    import { isDesktop } from "@tslib/platform";
+    import RwkvForecast from "./RwkvForecast.svelte";
+    import RwkvOfflineStatus from "./RwkvOfflineStatus.svelte";
     import SpinBoxFloatRow from "./SpinBoxFloatRow.svelte";
     import Warning from "./Warning.svelte";
     import ParamsInputRow from "./ParamsInputRow.svelte";
@@ -55,6 +58,7 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
     }
 
     const config = state.currentConfig;
+    const presetName = state.currentPresetName;
     const defaults = state.defaults;
     const fsrsReschedule = state.fsrsReschedule;
     const daysSinceLastOptimization = state.daysSinceLastOptimization;
@@ -407,6 +411,11 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
 >
     {tr.deckConfigFsrsDesiredRetentionHelpMeDecideExperimental()}
 </button>
+
+{#if !isDesktop() && usesRwkv($config)}
+    <RwkvOfflineStatus />
+    <RwkvForecast presetSearch={$presetName.replace(/([\\"])/g, "\\$1")} selected={effectiveDesiredRetention} />
+{/if}
 
 <Warning warning={desiredRetentionChangeInfo} className={"alert-info two-line"} />
 <Warning warning={desiredRetentionWarning} className={retentionWarningClass} />
