@@ -903,7 +903,7 @@ impl Collection {
             let mut building = BUILDING.lock().unwrap();
             if building
                 .as_ref()
-                .is_some_and(|(path, _)| *path == self.col_path)
+                .is_some_and(|(path, ..)| *path == self.col_path)
             {
                 // dropping the handle detaches the thread; its runtime is
                 // dropped when it finishes
