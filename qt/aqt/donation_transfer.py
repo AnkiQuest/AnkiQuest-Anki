@@ -13,6 +13,7 @@ import logging
 import re
 from collections.abc import Callable
 from copy import deepcopy
+from enum import Enum, auto
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import TYPE_CHECKING
@@ -168,6 +169,13 @@ class TransferDialog(QDialog):
         )
 
 
+class _UploadMode(Enum):
+    ONE_TIME = auto()
+    ENROLL_MONTHLY = auto()
+    KEEP_MONTHLY = auto()
+    SCHEDULED = auto()
+
+
 class Transfer:
     def __init__(
         self, mw: AnkiQt, newest_review: int, *, automatic: bool, scheduled: bool
@@ -175,14 +183,24 @@ class Transfer:
         self.mw = mw
         self.profile = mw.pm.profile
         self.newest_review = newest_review
-        self.automatic = automatic
-        self.scheduled = scheduled
+        if scheduled:
+            self._mode = _UploadMode.SCHEDULED
+        elif not automatic:
+            self._mode = _UploadMode.ONE_TIME
+        elif self.profile.get(AUTO_UPLOAD) is True:
+            self._mode = _UploadMode.KEEP_MONTHLY
+        else:
+            self._mode = _UploadMode.ENROLL_MONTHLY
         self.directory = TemporaryDirectory(prefix="anki-donation-")
         self.path = Path(self.directory.name) / "collection.colpkg"
         self.exporting = False
         self.needs_consent = False
         self.upload: CampaignUpload | None = None
         self.dialog: TransferDialog | None = None
+
+    @property
+    def scheduled(self) -> bool:
+        return self._mode is _UploadMode.SCHEDULED
 
     def start(self) -> None:
         global _active
@@ -292,6 +310,23 @@ class Transfer:
         )
         self.upload.start()
 
+    def _record_receipt(self) -> None:
+        profile = self.profile
+        enrolling = self._mode is _UploadMode.ENROLL_MONTHLY
+        if enrolling:
+            profile[AUTO_UPLOAD] = True
+        # A later opt-out takes precedence over a receipt from an earlier upload.
+        confirmed = (
+            enrolling or self._mode is _UploadMode.KEEP_MONTHLY or self.needs_consent
+        )
+        if confirmed and profile.get(AUTO_UPLOAD) is True:
+            profile[RELAY_CONSENT] = True
+        if enrolling or profile.get(REMINDER, 0) is not None:
+            profile[REMINDER] = _next_month()
+        profile[LAST_REVIEW] = self.newest_review
+        profile.pop(FAILED_UPLOADS, None)
+        self.mw.pm.save()
+
     def _finish(self, success: bool) -> None:
         if _active is not self:
             return
@@ -300,16 +335,7 @@ class Transfer:
         if self.mw.pm.profile is not profile:
             return
         if success:
-            if self.automatic and not self.scheduled:
-                profile[AUTO_UPLOAD] = True
-                profile[RELAY_CONSENT] = True
-            elif self.needs_consent:
-                profile[RELAY_CONSENT] = True
-            if self.automatic or profile.get(REMINDER, 0) is not None:
-                profile[REMINDER] = _next_month()
-            profile[LAST_REVIEW] = self.newest_review
-            profile.pop(FAILED_UPLOADS, None)
-            self.mw.pm.save()
+            self._record_receipt()
             if self.scheduled:
                 tooltip(tr.qt_misc_campaign_thanks(), period=8000, parent=self.mw)
             else:

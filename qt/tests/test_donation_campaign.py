@@ -506,6 +506,7 @@ def test_monthly_upload_enrollment_and_due_startup(tmp_path, monkeypatch):
         checkbox.click()
         Preferences.update_profile(prefs)
         assert not mw.pm.profile.get(campaign.AUTO_UPLOAD)
+        assert not mw.pm.profile.get(campaign.RELAY_CONSENT)
         invitation = Mock()
         monkeypatch.setattr(campaign, "_invite", invitation)
         mw.pm.profile[campaign.REMINDER] = 0
@@ -1056,6 +1057,27 @@ def test_scheduled_failures_are_reported_on_the_third_in_a_row(scheduled):
     assert scheduled.notify.call_count == 2
     assert scheduled.notify.call_args.args == (failed,)
     assert transfer.FAILED_UPLOADS not in scheduled.profile
+
+
+@pytest.mark.parametrize("background", [True, False])
+def test_receipt_keeps_opt_out(scheduled, monkeypatch, background):
+    scheduled.result = None
+    monkeypatch.setattr(transfer, "MAX_DIRECT_BYTES", 1)
+    monkeypatch.setattr(transfer.CampaignDialog, "ask", lambda dialog: True)
+    transfer.prepare(scheduled.mw, automatic=True, scheduled=background)
+    (upload,) = scheduled.uploads
+
+    # The receipt can arrive after someone has stopped uploads and reminders.
+    scheduled.profile.pop(campaign.AUTO_UPLOAD)
+    scheduled.profile.pop(campaign.RELAY_CONSENT, None)
+    scheduled.profile[campaign.REMINDER] = None
+    upload.finish(True)
+
+    assert not scheduled.profile.get(campaign.AUTO_UPLOAD)
+    assert not scheduled.profile.get(campaign.RELAY_CONSENT)
+    assert scheduled.profile[campaign.REMINDER] is None
+    assert transfer.LAST_REVIEW in scheduled.profile
+    assert not upload.path.exists()
 
 
 def test_unchanged_review_history_skips_the_monthly_upload(scheduled):
