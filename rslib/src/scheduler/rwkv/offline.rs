@@ -25,6 +25,7 @@ use std::path::Path;
 use std::path::PathBuf;
 use std::sync::atomic::AtomicU64;
 use std::sync::atomic::Ordering;
+use std::sync::LazyLock;
 use std::sync::Mutex;
 use std::thread::JoinHandle;
 use std::time::Instant;
@@ -33,6 +34,7 @@ use anki_proto::deck_config::deck_config::config::NewCardGatherPriority;
 use anki_proto::deck_config::deck_config::config::ReviewCardOrder;
 use anki_proto::scheduler::rwkv_historical_review_inputs_response::Review;
 use anki_proto::scheduler::rwkv_offline_forecast_response::Card as ForecastCard;
+use anki_proto::scheduler::rwkv_offline_model::State as ModelState;
 use anki_proto::scheduler::rwkv_review_input_rows_for_cards_response::Row;
 use anki_proto::scheduler::RwkvHistoricalReviewIdentity;
 use anki_proto::scheduler::RwkvOfflineCalibrationResponse;
@@ -144,11 +146,15 @@ impl From<OfflineModel> for SelectedOfflineModel {
     }
 }
 
-static REGISTERED_MODEL: Mutex<Option<SelectedOfflineModel>> = Mutex::new(None);
-
-fn registered_model() -> Option<SelectedOfflineModel> {
-    REGISTERED_MODEL.lock().unwrap().clone()
+struct ModelRegistration {
+    model: SelectedOfflineModel,
+    failure: BuildFailure,
 }
+
+// A reopened collection can reuse its registration after sync. A second
+// profile must choose its own model and has its own build retry budget.
+static REGISTERED_MODELS: LazyLock<Mutex<HashMap<PathBuf, ModelRegistration>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
 
 /// Why the background build failed (empty: it did not), and whether it was
 /// already retried. A failed build is retried once on its own; after that no
@@ -188,30 +194,53 @@ impl BuildFailure {
     }
 }
 
-static BUILD_FAILURE: Mutex<BuildFailure> = Mutex::new(BuildFailure {
-    error: String::new(),
-    retried: false,
-    calibration_error: String::new(),
-});
-
-fn build_error() -> String {
-    BUILD_FAILURE.lock().unwrap().error.clone()
-}
-
 /// The cause, for the page: `Display` of some errors is only the type name.
 fn error_detail(err: &AnkiError) -> String {
     format!("{err:?}").chars().take(200).collect()
 }
 
-fn calibration_error() -> String {
-    BUILD_FAILURE.lock().unwrap().calibration_error.clone()
-}
+impl Collection {
+    fn register_model(&self, model: SelectedOfflineModel) {
+        REGISTERED_MODELS.lock().unwrap().insert(
+            self.col_path.clone(),
+            ModelRegistration {
+                model,
+                failure: BuildFailure::default(),
+            },
+        );
+    }
 
-/// What `prepare` (the client asking for RWKV) does: the model to build, and a
-/// clean slate for the failure state.
-fn register_model(model: SelectedOfflineModel) {
-    *REGISTERED_MODEL.lock().unwrap() = Some(model);
-    *BUILD_FAILURE.lock().unwrap() = BuildFailure::default();
+    fn registered_model(&self) -> Option<SelectedOfflineModel> {
+        REGISTERED_MODELS
+            .lock()
+            .unwrap()
+            .get(&self.col_path)
+            .map(|r| r.model.clone())
+    }
+
+    fn build_status(&self) -> (ModelState, String) {
+        if self.state.rwkv_offline.is_some() {
+            return (ModelState::Ready, String::new());
+        }
+        let models = REGISTERED_MODELS.lock().unwrap();
+        let Some(model) = models.get(&self.col_path) else {
+            return (ModelState::NoModel, String::new());
+        };
+        if model.failure.error.is_empty() {
+            (ModelState::Building, String::new())
+        } else {
+            (ModelState::Failed, model.failure.error.clone())
+        }
+    }
+
+    fn calibration_error(&self) -> String {
+        REGISTERED_MODELS
+            .lock()
+            .unwrap()
+            .get(&self.col_path)
+            .map(|r| r.failure.calibration_error.clone())
+            .unwrap_or_default()
+    }
 }
 
 /// The replay under way (reviews done, of total; total 0: none), for the
@@ -872,7 +901,7 @@ impl Collection {
                 // Built on its own thread; `reviews_replayed` is then what it
                 // is replaying, and the next queue build or deck count
                 // installs it once done.
-                register_model(model.clone());
+                self.register_model(model.clone());
                 let reviews_replayed = self.rwkv_offline_start_build(model, None)?;
                 return Ok(RwkvPrepareOfflineResponse { reviews_replayed });
             }
@@ -883,7 +912,7 @@ impl Collection {
         if reviews_replayed > 0 {
             self.invalidate_rwkv_review_queue();
         }
-        register_model(runtime.model.clone());
+        self.register_model(runtime.model.clone());
         self.state.rwkv_offline = Some(runtime);
         Ok(RwkvPrepareOfflineResponse { reviews_replayed })
     }
@@ -897,7 +926,7 @@ impl Collection {
     /// is kept, so a later prepare replays only the reviews after it. Calling
     /// it again, or with nothing loaded, does nothing.
     pub(crate) fn rwkv_unload_offline(&mut self) {
-        *REGISTERED_MODEL.lock().unwrap() = None;
+        REGISTERED_MODELS.lock().unwrap().remove(&self.col_path);
         self.rwkv_offline_workload_cancel();
         {
             let mut building = BUILDING.lock().unwrap();
@@ -939,12 +968,7 @@ impl Collection {
         let Some(mut runtime) = self.state.rwkv_offline.take() else {
             // the app polls this: it is what starts a build that was lost
             self.rwkv_offline_ensure_build();
-            return Ok(RwkvOfflineInstantPassProgress {
-                replay_done: REPLAY_DONE.load(Ordering::Relaxed),
-                replay_total: REPLAY_TOTAL.load(Ordering::Relaxed),
-                build_error: build_error(),
-                ..Default::default()
-            });
+            return Ok(self.offline_build_progress());
         };
         let started = Instant::now();
         let rebuild = input.restart && !input.status_only;
@@ -988,22 +1012,38 @@ impl Collection {
             if let Err(err) = &result {
                 tracing::info!(?err, "RWKV runtime dropped; rebuilding");
             }
-            return Ok(RwkvOfflineInstantPassProgress {
-                replay_done: REPLAY_DONE.load(Ordering::Relaxed),
-                replay_total: REPLAY_TOTAL.load(Ordering::Relaxed),
-                build_error: build_error(),
-                ..Default::default()
-            });
+            return Ok(self.offline_build_progress());
         }
         let scored = result? as u32;
         Ok(RwkvOfflineInstantPassProgress {
             available: true,
+            model_state: ModelState::Ready.into(),
             scored,
             step_micros: started.elapsed().as_micros() as u64,
             reviews_absorbed,
             reviews_replayed,
             ..Default::default()
         })
+    }
+
+    fn offline_build_progress(&self) -> RwkvOfflineInstantPassProgress {
+        let (state, build_error) = self.build_status();
+        let mut progress = RwkvOfflineInstantPassProgress {
+            model_state: state.into(),
+            build_error,
+            ..Default::default()
+        };
+        if state == ModelState::Building
+            && BUILDING
+                .lock()
+                .unwrap()
+                .as_ref()
+                .is_some_and(|(path, ..)| path == &self.col_path)
+        {
+            progress.replay_done = REPLAY_DONE.load(Ordering::Relaxed);
+            progress.replay_total = REPLAY_TOTAL.load(Ordering::Relaxed);
+        }
+        progress
     }
 
     /// The recall the model predicted just before each of `review_ids` (the
@@ -1028,12 +1068,11 @@ impl Collection {
         let Some(mut runtime) = self.state.rwkv_offline.take() else {
             out.replay_done = REPLAY_DONE.load(Ordering::Relaxed);
             out.replay_total = REPLAY_TOTAL.load(Ordering::Relaxed);
-            let calibration_error = calibration_error();
-            out.computing = registered_model().is_some()
-                && build_error().is_empty()
-                && calibration_error.is_empty();
+            let calibration_error = self.calibration_error();
+            let (state, error) = self.build_status();
+            out.computing = state == ModelState::Building && calibration_error.is_empty();
             out.build_error = if calibration_error.is_empty() {
-                build_error()
+                error
             } else {
                 calibration_error
             };
@@ -1044,7 +1083,7 @@ impl Collection {
             .as_ref()
             .is_none_or(|calibration| all && !calibration.all)
         {
-            out.build_error = calibration_error();
+            out.build_error = self.calibration_error();
             if check_only || !out.build_error.is_empty() {
                 // (a failed calibration build is not started again)
                 self.state.rwkv_offline = Some(runtime);
@@ -1091,17 +1130,33 @@ impl Collection {
         input: RwkvOfflineForecastRequest,
     ) -> Result<RwkvOfflineForecastResponse> {
         let mut out = RwkvOfflineForecastResponse::default();
-        if !self.rwkv_offline_enabled() {
-            return Ok(out);
-        }
         let ok = self.with_rwkv_offline_runtime("forecast", |col, runtime| {
             col.rwkv_offline_forecast_inner(runtime, &input, &mut out)
         });
-        require!(ok, "RWKV forecast failed");
-        out.available = self.state.rwkv_offline.is_some();
-        out.build_error = build_error();
+        self.finish_forecast(&input, out, ok)
+    }
+
+    fn finish_forecast(
+        &mut self,
+        input: &RwkvOfflineForecastRequest,
+        mut out: RwkvOfflineForecastResponse,
+        scored: bool,
+    ) -> Result<RwkvOfflineForecastResponse> {
+        let (state, error) = self.build_status();
+        if state != ModelState::Ready {
+            // Undo and sync can discard the runtime in the scoring call and
+            // start a replay. Discard its partial rows and let the page poll.
+            return Ok(RwkvOfflineForecastResponse {
+                model_state: state.into(),
+                build_error: error,
+                ..Default::default()
+            });
+        }
+        require!(scored, "RWKV forecast failed");
+        out.available = true;
+        out.model_state = state.into();
         // Outside the runtime closure: the deck counts score with the runtime.
-        self.rwkv_offline_forecast_minimums(&input, &mut out)?;
+        self.rwkv_offline_forecast_minimums(input, &mut out)?;
         Ok(out)
     }
 
@@ -1696,7 +1751,7 @@ impl Collection {
     }
 
     fn rwkv_offline_enabled(&self) -> bool {
-        self.state.rwkv_offline.is_some() || registered_model().is_some()
+        self.state.rwkv_offline.is_some() || self.registered_model().is_some()
     }
 
     /// Run `func` with the runtime. Returns false if it failed, so the caller
@@ -1712,7 +1767,7 @@ impl Collection {
             None => {
                 // Not built yet, or the collection was reopened (e.g. after a
                 // full sync) since the client's prepare call.
-                if registered_model().is_none() {
+                if self.registered_model().is_none() {
                     return true;
                 }
                 match self.rwkv_offline_take_built() {
@@ -2045,11 +2100,18 @@ impl Collection {
         drop(building);
         match handle.join() {
             Ok(Ok(runtime)) => {
-                BUILD_FAILURE.lock().unwrap().succeeded();
+                if let Some(registration) =
+                    REGISTERED_MODELS.lock().unwrap().get_mut(&self.col_path)
+                {
+                    registration.failure.succeeded();
+                }
                 // The precision was changed while it was built: build again.
                 // ponytail: the old build runs to its end first; cancel it if
                 // changes during long replays matter
-                if let Some(model) = registered_model().filter(|model| *model != runtime.model) {
+                if let Some(model) = self
+                    .registered_model()
+                    .filter(|model| *model != runtime.model)
+                {
                     if let Err(err) = self.rwkv_offline_start_build(model, None) {
                         tracing::warn!(?err, "RWKV offline build not started");
                         self.rwkv_offline_build_failed(error_detail(&err), false);
@@ -2080,7 +2142,11 @@ impl Collection {
     /// if that fails too, `build_error` is set and nothing starts by itself
     /// until the next prepare.
     fn rwkv_offline_build_failed(&mut self, error: String, calibration: bool) {
-        let retry = BUILD_FAILURE.lock().unwrap().failed(error, calibration);
+        let retry = REGISTERED_MODELS
+            .lock()
+            .unwrap()
+            .get_mut(&self.col_path)
+            .is_some_and(|registration| registration.failure.failed(error, calibration));
         if retry {
             self.rwkv_offline_ensure_build();
         }
@@ -2089,10 +2155,10 @@ impl Collection {
     /// Starts a build for the registered model unless one is under way (the
     /// start itself checks that) or it failed twice.
     fn rwkv_offline_ensure_build(&mut self) {
-        let Some(model) = registered_model() else {
+        let Some(model) = self.registered_model() else {
             return;
         };
-        if !build_error().is_empty() {
+        if self.build_status().0 == ModelState::Failed {
             return;
         }
         if let Err(err) = self.rwkv_offline_start_build(model, None) {

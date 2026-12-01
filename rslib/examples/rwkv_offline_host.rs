@@ -945,9 +945,9 @@ fn state_precision() -> String {
     std::env::var("KUMA3_RWKV_PRECISION").unwrap_or_default()
 }
 
-/// "Use faster, approximate queue updates" (Pasha, 2026-11-28: with it on,
-/// Good/Again seemed not to reschedule cards). Turns RWKV-Instant and the
-/// option on (or off) for `deck`'s preset in this copy, answers `answers`
+/// Checks that faster, approximate queue updates reschedule answers.
+/// Turns RWKV-Instant and approximate updates on or off for `deck`'s preset
+/// in this copy, answers `answers`
 /// cards Again/Good in turn as the app does, and checks that each answer
 /// changed the card and that no card answered Good comes back.
 fn approx_check(

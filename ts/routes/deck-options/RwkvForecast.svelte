@@ -6,7 +6,7 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
 <!--
 kuma3 (phones): the desktop "RWKV forecast" add-on's deck options part. Under desired
 retention: this preset's review cards due / near / safe now at the current vs the selected
-desired retention, and a dot bar (one dot per card at its recall now, red line at the selected
+desired retention, and a histogram (cards grouped by recall, red line at the selected
 DR). Recall does not depend on the target, so typing a DR only moves the line. Every number
 means "if you stop reviewing now". Recall comes from the backend (`rwkv_offline_forecast`
 in rslib/src/scheduler/rwkv/offline.rs).
@@ -20,10 +20,17 @@ for a typed DR the minimum is estimated (see minimumAt).
     import {
         RwkvOfflineForecastRequest,
         RwkvOfflineForecastResponse,
+        RwkvOfflineModel_State,
     } from "@generated/anki/scheduler_pb";
     import { postProto } from "@generated/post";
     import * as tr from "@generated/ftl";
     import { onDestroy } from "svelte";
+    import {
+        AXIS_MIN,
+        forecastHistogram,
+        type ForecastKind,
+        recallPercent,
+    } from "./rwkv-forecast-distribution";
 
     /** The preset's name, escaped for a search. */
     export let presetSearch: string;
@@ -31,10 +38,6 @@ for a typed DR the minimum is estimated (see minimumAt).
     export let selected: number;
 
     const NEAR_MARGIN = 0.03;
-    const AXIS_MIN = 0.6;
-    const DOT_STEP = 6; // px between stacked dots (less when the tallest stack passes MAX_HEIGHT)
-    const MAX_HEIGHT = 70;
-    const BIN = 0.006; // recall width of one stack (about one dot wide on a phone)
 
     type Card = { recall: number; target: number; minimum: boolean; waiting: boolean };
     let cards: Card[] | null = null;
@@ -62,9 +65,11 @@ for a typed DR the minimum is estimated (see minimumAt).
             }
             if (!reply.available) {
                 cards = null;
-                if (reply.buildError) {
+                if (reply.modelState === RwkvOfflineModel_State.NO_MODEL) {
+                    status = tr.deckConfigRwkvStatusNoModel();
+                } else if (reply.buildError) {
                     status = tr.deckConfigRwkvStatusFailed({ error: reply.buildError });
-                } else {
+                } else if (reply.modelState === RwkvOfflineModel_State.BUILDING) {
                     // the forecast call starts the build; ask again until it is in
                     status = tr.deckConfigRwkvStatusLoading();
                     if (tries++ < MAX_TRIES) {
@@ -73,6 +78,8 @@ for a typed DR the minimum is estimated (see minimumAt).
                     } else {
                         status = tr.deckConfigRwkvStatusUnavailable();
                     }
+                } else {
+                    status = tr.deckConfigRwkvStatusUnavailable();
                 }
                 return;
             }
@@ -134,8 +141,7 @@ for a typed DR the minimum is estimated (see minimumAt).
         return new Set(candidates.slice(0, fill));
     }
 
-    type Kind = "due" | "minimum" | "near" | "safe";
-    function kind(c: Card, target: number, minimum: Set<Card>): Kind {
+    function kind(c: Card, target: number, minimum: Set<Card>): ForecastKind {
         if (c.recall < target) {
             return "due";
         }
@@ -164,29 +170,9 @@ for a typed DR the minimum is estimated (see minimumAt).
         return out;
     }
 
-    const pct = (r: number) =>
-        Math.max(0, Math.min(1, (r - AXIS_MIN) / (1 - AXIS_MIN))) * 100;
-
-    type Dot = { left: number; bottom: number; kind: string };
-    function layout(list: Card[], target: number): { dots: Dot[]; height: number } {
+    function layout(list: Card[], target: number) {
         const minimum = minimumAt(list, target);
-        const sorted = [...list].sort((a, b) => a.recall - b.recall);
-        const bins = sorted.map((c) => Math.floor(Math.max(c.recall, AXIS_MIN) / BIN));
-        const sizes = new Map<number, number>();
-        bins.forEach((b) => sizes.set(b, (sizes.get(b) ?? 0) + 1));
-        const tallest = Math.max(1, ...sizes.values());
-        const step = Math.min(DOT_STEP, (MAX_HEIGHT - 7) / Math.max(1, tallest - 1));
-        const stacked = new Map<number, number>();
-        const dots = sorted.map((c, i) => {
-            const n = (stacked.get(bins[i]) ?? 0) + 1;
-            stacked.set(bins[i], n);
-            return {
-                left: pct(c.recall),
-                bottom: (n - 1) * step,
-                kind: kind(c, target, minimum),
-            };
-        });
-        return { dots, height: (tallest - 1) * step + 11 };
+        return forecastHistogram(list, (card) => kind(card, target, minimum));
     }
 
     function dueCell(n: Record<string, number>): string {
@@ -266,17 +252,17 @@ for a typed DR the minimum is estimated (see minimumAt).
     {/if}
     {#if bar}
         <div class="bar" style="height: {bar.height}px">
-            <div class="target" style="left: {pct(selected)}%"></div>
-            {#each bar.dots as dot}
+            <div class="target" style="left: {recallPercent(selected)}%"></div>
+            {#each bar.columns as column}
                 <div
-                    class="dot {dot.kind}"
-                    style="left: {dot.left}%; bottom: {dot.bottom}px"
+                    class="bin"
+                    style="left: {column.left}%; height: {column.height}px; width: {bar.width}%; background: {column.fill}"
                 ></div>
             {/each}
         </div>
         <div class="axis">
             {#each ticks as v}
-                <span style="left: {pct(v)}%">{Math.round(v * 100)}%</span>
+                <span style="left: {recallPercent(v)}%">{Math.round(v * 100)}%</span>
             {/each}
         </div>
     {/if}
@@ -285,6 +271,10 @@ for a typed DR the minimum is estimated (see minimumAt).
 <style>
     .rwkv-forecast {
         margin-bottom: 0.75rem;
+        --due-color: #ef5350;
+        --near-color: #ffa726;
+        --safe-color: #66bb6a;
+        --minimum-color: #42a5f5;
     }
 
     .title {
@@ -318,19 +308,19 @@ for a typed DR the minimum is estimated (see minimumAt).
 
     /* one colour per kind: the column heading's text and its dots */
     .due {
-        --kind: #ef5350;
+        --kind: var(--due-color);
     }
 
     .near {
-        --kind: #ffa726;
+        --kind: var(--near-color);
     }
 
     .safe {
-        --kind: #66bb6a;
+        --kind: var(--safe-color);
     }
 
     .minimum {
-        --kind: #42a5f5;
+        --kind: var(--minimum-color);
     }
 
     th {
@@ -343,17 +333,14 @@ for a typed DR the minimum is estimated (see minimumAt).
         border-bottom: 1px solid rgba(128, 128, 128, 0.5);
     }
 
-    .dot {
+    .bin {
         position: absolute;
-        width: 7px;
-        height: 7px;
-        border-radius: 50%;
-        margin-left: -3.5px;
-        background: var(--kind);
+        bottom: 0;
     }
 
     .target {
         position: absolute;
+        z-index: 1;
         top: -4px;
         bottom: 0;
         width: 2px;

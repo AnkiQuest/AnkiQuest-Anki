@@ -963,6 +963,7 @@ deck-config-rwkv-forecast-empty = No RWKV review cards use this preset.
 deck-config-rwkv-forecast-error = The forecast is unavailable. { $error }
 deck-config-rwkv-status-calculating = Calculating…
 deck-config-rwkv-status-loading = RWKV is loading on this device…
+deck-config-rwkv-status-no-model = No RWKV model is selected for this collection.
 deck-config-rwkv-status-progress = RWKV has loaded { $current_count } of { $total } reviews.
 deck-config-rwkv-status-active = RWKV is active. Reviews processed: { $reviews }.
 deck-config-rwkv-status-scored = RWKV is active. Reviews processed: { $reviews }. Cards scored: { $cards }.

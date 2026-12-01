@@ -1075,6 +1075,16 @@ message RwkvOfflineInstantPassStepRequest {
   bool status_only = 2;
 }
 
+message RwkvOfflineModel {
+  enum State {
+    UNSPECIFIED = 0;
+    NO_MODEL = 1;
+    BUILDING = 2;
+    FAILED = 3;
+    READY = 4;
+  }
+}
+
 message RwkvOfflineInstantPassProgress {
   // False until RwkvPrepareOffline has succeeded on this collection.
   bool available = 1;
@@ -1092,6 +1102,7 @@ message RwkvOfflineInstantPassProgress {
   uint64 replay_total = 7;
   // While not available: why the background build failed (empty if it did not).
   string build_error = 8;
+  RwkvOfflineModel.State model_state = 9;
 }
 
 message RwkvOfflineCalibrationRequest {
@@ -1163,6 +1174,7 @@ message RwkvOfflineForecastResponse {
   optional uint32 rollover_with_minimum = 4;
   // While not available: why the background build failed (empty if it did not).
   string build_error = 5;
+  RwkvOfflineModel.State model_state = 6;
 }
 
 message RwkvReviewQueueScoresRequest {

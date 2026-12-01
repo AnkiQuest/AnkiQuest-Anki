@@ -4,6 +4,7 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
 -->
 <script lang="ts">
     import { rwkvOfflineInstantPassStep } from "@generated/backend";
+    import { RwkvOfflineModel_State } from "@generated/anki/scheduler_pb";
     import * as tr from "@generated/ftl";
     import { onMount } from "svelte";
 
@@ -31,9 +32,14 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
                               cards: Number(p.scored),
                           })
                         : tr.deckConfigRwkvStatusActive({ reviews });
+                } else if (p.modelState === RwkvOfflineModel_State.NO_MODEL) {
+                    status = tr.deckConfigRwkvStatusNoModel();
                 } else if (p.buildError) {
                     status = tr.deckConfigRwkvStatusFailed({ error: p.buildError });
-                } else if (remaining-- > 0) {
+                } else if (
+                    p.modelState === RwkvOfflineModel_State.BUILDING &&
+                    remaining-- > 0
+                ) {
                     status =
                         p.replayTotal > 0n
                             ? tr.deckConfigRwkvStatusProgress({

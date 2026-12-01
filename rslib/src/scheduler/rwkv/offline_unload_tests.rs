@@ -8,12 +8,12 @@ use crate::services::SchedulerService;
 use crate::tests::open_fs_test_collection;
 use crate::tests::CardAdder;
 
-/// [REGISTERED_MODEL] and [BUILDING] are process-wide: these tests take turns.
+/// The background build is process-wide. These tests take turns.
 static SERIAL: Mutex<()> = Mutex::new(());
 
 /// A registered model that is never loaded (no model file in CI).
-fn register_model() {
-    *REGISTERED_MODEL.lock().unwrap() = Some(
+fn register_model(col: &Collection) {
+    col.register_model(
         OfflineModel {
             path: PathBuf::from("missing-rwkv-model.bin"),
             precision: StatePrecision::Int8,
@@ -39,7 +39,7 @@ fn unload_forgets_the_model_and_its_scores() -> Result<()> {
     });
     let card = CardAdder::new().add(&mut col)[0].id;
     col.set_due_date(&[card], "0", None)?;
-    register_model();
+    register_model(&col);
     col.set_rwkv_review_queue_scores(DeckId(1), [(card, 0.5)].into())?;
     assert!(col.rwkv_offline_enabled());
 
@@ -59,7 +59,7 @@ fn unload_forgets_the_model_and_its_scores() -> Result<()> {
 fn unload_detaches_a_build_under_way() -> Result<()> {
     let _serial = SERIAL.lock().unwrap_or_else(|err| err.into_inner());
     let (mut col, _dir) = open_fs_test_collection("rwkv-unload-build");
-    register_model();
+    register_model(&col);
     let handle = std::thread::spawn(|| -> Result<Box<RwkvOfflineRuntime>> {
         invalid_input!("never installed")
     });
@@ -79,5 +79,62 @@ fn unload_is_idempotent() -> Result<()> {
     SchedulerService::rwkv_unload_offline(&mut col)?;
     SchedulerService::rwkv_unload_offline(&mut col)?;
     assert!(!col.rwkv_offline_enabled());
+    Ok(())
+}
+
+#[test]
+fn forecast_and_status_identify_a_missing_model() -> Result<()> {
+    use anki_proto::scheduler::rwkv_offline_model::State;
+
+    let _serial = SERIAL.lock().unwrap_or_else(|err| err.into_inner());
+    let (mut col, _dir) = open_fs_test_collection("rwkv-no-model");
+    col.rwkv_unload_offline();
+    let forecast = col.rwkv_offline_forecast(Default::default())?;
+    assert!(!forecast.available);
+    assert_eq!(forecast.model_state(), State::NoModel);
+    let progress = col.rwkv_offline_instant_pass_step(Default::default())?;
+    assert_eq!(progress.model_state(), State::NoModel);
+    assert!(!building_for(&col));
+    Ok(())
+}
+
+#[test]
+fn a_failed_build_belongs_to_its_collection() -> Result<()> {
+    use anki_proto::scheduler::rwkv_offline_model::State;
+
+    let _serial = SERIAL.lock().unwrap_or_else(|err| err.into_inner());
+    let (mut first, _dir1) = open_fs_test_collection("rwkv-build-first");
+    let (mut second, _dir2) = open_fs_test_collection("rwkv-build-second");
+    register_model(&first);
+    first.rwkv_offline_build_failed("first attempt".into(), false);
+    first.rwkv_offline_build_failed("model failed".into(), false);
+    let other = second.rwkv_offline_forecast(Default::default())?;
+    assert!(other.build_error.is_empty());
+    assert_eq!(other.model_state(), State::NoModel);
+    let failed = first.rwkv_offline_forecast(Default::default())?;
+    assert_eq!(failed.model_state(), State::Failed);
+    first.rwkv_unload_offline();
+    second.rwkv_unload_offline();
+    Ok(())
+}
+
+#[test]
+fn forecast_polls_again_when_scoring_discards_the_runtime() -> Result<()> {
+    use anki_proto::scheduler::rwkv_offline_model::State;
+
+    let _serial = SERIAL.lock().unwrap_or_else(|err| err.into_inner());
+    let (mut col, _dir) = open_fs_test_collection("rwkv-forecast-rebuild");
+    register_model(&col);
+    // History changed during scoring: the registered model remains, but
+    // the scoring closure failed and discarded its old runtime.
+    let partial = RwkvOfflineForecastResponse {
+        cards: vec![Default::default()],
+        ..Default::default()
+    };
+    let forecast = col.finish_forecast(&Default::default(), partial, false)?;
+    assert_eq!(forecast.model_state(), State::Building);
+    assert!(!forecast.available);
+    assert!(forecast.cards.is_empty());
+    col.rwkv_unload_offline();
     Ok(())
 }

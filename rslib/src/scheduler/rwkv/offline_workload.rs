@@ -65,7 +65,8 @@ impl Collection {
     /// Without RWKV-Curve's model (RWKV-Instant alone runs the size's
     /// Instant model) there is nothing to simulate with, as on the desktop.
     pub(crate) fn rwkv_offline_workload_available(&mut self) -> bool {
-        registered_model().is_none_or(|model| !model.instant_only)
+        self.registered_model()
+            .is_none_or(|model| !model.instant_only)
     }
 
     pub(crate) fn rwkv_offline_workload_start(
