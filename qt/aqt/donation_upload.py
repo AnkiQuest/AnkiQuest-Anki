@@ -79,7 +79,12 @@ class _ArchiveBody(Payload):
     """Stream one byte range and report progress across the whole archive."""
 
     def __init__(
-        self, file: BinaryIO, length: int, size: int, progress: Callable[[int], None]
+        self,
+        file: BinaryIO,
+        length: int,
+        size: int,
+        progress: Callable[[int], None],
+        can_send: Callable[[], bool],
     ) -> None:
         super().__init__(file, content_type="application/octet-stream")
         self._size = length
@@ -87,12 +92,15 @@ class _ArchiveBody(Payload):
         self.remaining = length
         self.archive_size = size
         self.progress = progress
+        self.can_send = can_send
 
     def decode(self, encoding: str = "utf-8", errors: str = "strict") -> str:
         raise TypeError("Binary upload")
 
     async def write(self, writer: AbstractStreamWriter) -> None:
         while self.remaining:
+            if not self.can_send():
+                raise asyncio.CancelledError
             start = self.file.tell()
             block = self.file.read(min(self.remaining, 64 * 1024))
             if not block:
@@ -110,6 +118,7 @@ async def _send_archive(
     broker_headers: dict[str, str],
     direct_limit: int,
     progress: Callable[[int], None],
+    can_send: Callable[[], bool],
 ) -> bool:
     size = path.stat().st_size
     timeout = aiohttp.ClientTimeout(
@@ -125,13 +134,20 @@ async def _send_archive(
     ) as session:
         with path.open("rb") as file:
 
+            async def post(
+                url: str, headers: dict[str, str], body: Payload | None = None
+            ) -> dict:
+                if not can_send():
+                    raise asyncio.CancelledError
+                return await _post(session, url, headers, body)
+
             async def send(
                 url: str, start: int, length: int, headers: dict[str, str]
             ) -> dict:
                 # A retry resends the whole range.
                 file.seek(start)
-                body = _ArchiveBody(file, length, size, progress)
-                reply = await _post(session, url, headers, body)
+                body = _ArchiveBody(file, length, size, progress, can_send)
+                reply = await post(url, headers, body)
                 if body.remaining:
                     raise ValueError("Incomplete campaign upload")
                 return reply
@@ -140,7 +156,7 @@ async def _send_archive(
 
                 async def direct() -> dict:
                     # A failed link may be spent, so each attempt requests a new one.
-                    data = await _post(session, broker, broker_headers)
+                    data = await post(broker, broker_headers)
                     link = data.get("link")
                     if not isinstance(link, str) or not link.startswith(
                         DROPBOX_UPLOAD_PREFIX
@@ -151,7 +167,7 @@ async def _send_archive(
                 data = await _retry(direct, RETRY_DELAYS[:1])
             else:
                 headers = {**broker_headers, "X-Upload-Size": str(size)}
-                data = await _post(session, urljoin(broker, "upload-session"), headers)
+                data = await post(urljoin(broker, "upload-session"), headers)
                 while file.tell() < size:
                     token = data.get("session")
                     length = data.get("chunk_size")
@@ -185,14 +201,19 @@ class CampaignUpload(QThread):
     done = pyqtSignal(int)
 
     def __init__(
-        self, path: Path, broker: str, broker_headers: dict[str, str], direct_limit: int
+        self,
+        path: Path,
+        broker: str,
+        broker_headers: dict[str, str],
+        direct_limit: int,
+        can_send: Callable[[], bool],
     ) -> None:
         super().__init__()
         self.failed = False
         self._loop = asyncio.new_event_loop()
         self._task = self._loop.create_task(
             _send_archive(
-                path, broker, broker_headers, direct_limit, self.progress.emit
+                path, broker, broker_headers, direct_limit, self.progress.emit, can_send
             )
         )
 
@@ -200,6 +221,7 @@ class CampaignUpload(QThread):
         try:
             success = self._loop.run_until_complete(self._task)
         except asyncio.CancelledError:
+            self.done.emit(QDialog.DialogCode.Rejected)
             return
         except Exception as exc:
             # Network exceptions can include the private upload URL.

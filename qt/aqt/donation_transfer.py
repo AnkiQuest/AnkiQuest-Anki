@@ -11,11 +11,11 @@ from __future__ import annotations
 
 import logging
 import re
+import shutil
 from collections.abc import Callable
 from copy import deepcopy
 from enum import Enum, auto
 from pathlib import Path
-from tempfile import TemporaryDirectory
 from typing import TYPE_CHECKING
 from uuid import uuid4
 
@@ -24,9 +24,13 @@ from aqt import gui_hooks
 from aqt.donation_campaign import (
     AUTO_UPLOAD,
     COLLECTION_ID,
+    CONSENT,
     RELAY_CONSENT,
     REMINDER,
+    UPLOAD_BROKER,
+    Campaign,
     CampaignDialog,
+    enrolled,
 )
 from aqt.donation_sharing import (
     SHARED_DECKS,
@@ -43,6 +47,8 @@ from aqt.qt import (
     QDialog,
     QDialogButtonBox,
     QLabel,
+    QLockFile,
+    QNetworkInformation,
     QProgressBar,
     QVBoxLayout,
     qconnect,
@@ -54,10 +60,8 @@ if TYPE_CHECKING:
     from aqt.donation_upload import CampaignUpload
     from aqt.main import AnkiQt
 
-UPLOAD_BROKER = (
-    "https://anki-rwkv-donations.jonathan-schoreels.workers.dev/v1/upload-link"
-)
 MAX_DIRECT_BYTES = 150_000_000
+ARCHIVE_FOLDER = ".anki-research-export"
 FAILED_UPLOADS = "donationCampaignFailedUploads"
 LAST_REVIEW = "donationCampaignLastReview"
 # Scheduled uploads report a failure only once this many fail in a row.
@@ -74,6 +78,75 @@ def busy() -> bool:
 def _cancel_active() -> None:
     if _active is not None:
         _active.cancel()
+
+
+def cancel_for_profile(profile: dict) -> None:
+    if _active is not None and _active.profile is profile:
+        _active.cancel()
+
+
+def unmetered_connection() -> bool:
+    feature = QNetworkInformation.Feature.Metered
+    if not QNetworkInformation.loadBackendByFeatures(feature):
+        return False
+    network = QNetworkInformation.instance()
+    return bool(network and network.supports(feature) and not network.isMetered())
+
+
+class _Archive:
+    """Only this process may use the profile's temporary research archive."""
+
+    def __init__(self, collection_path: str) -> None:
+        folder = Path(collection_path).resolve().parent
+        self.directory = folder / ARCHIVE_FOLDER
+        self.files = self.directory / "files"
+        self.marker = self.files / ".anki-research-v1"
+        self.path = self.files / "collection.colpkg"
+        self.lock = QLockFile(str(folder / (ARCHIVE_FOLDER + ".lock")))
+        self.lock.setStaleLockTime(0)
+
+    def acquire(self) -> bool:
+        return self.directory.resolve() == self.directory and self.lock.tryLock(0)
+
+    def create(self) -> None:
+        self._discard_files()
+        self.directory.mkdir(mode=0o700, exist_ok=True)
+        self.files.mkdir(mode=0o700, exist_ok=True)
+        if self.files.resolve() != self.files or any(self.files.iterdir()):
+            raise FileExistsError(self.files)
+        self.marker.touch(exist_ok=False)
+
+    def _discard_files(self) -> None:
+        if (
+            self.files.resolve() == self.files
+            and self.marker.is_file()
+            and not self.marker.is_symlink()
+        ):
+            # The Rust exporter can leave a partial package and an uncompressed
+            # SQLite snapshot here when the process exits without unwinding.
+            shutil.rmtree(self.files)
+
+    def release(self) -> None:
+        if not self.lock.isLocked():
+            return
+        try:
+            self._discard_files()
+            if (
+                self.directory.resolve() == self.directory
+                and self.directory.is_dir()
+                and not any(self.directory.iterdir())
+            ):
+                self.directory.rmdir()
+        except OSError as exc:
+            logger.warning("Research archive cleanup failed (%s)", type(exc).__name__)
+        finally:
+            self.lock.unlock()
+
+
+def cleanup_abandoned(collection_path: str) -> None:
+    archive = _Archive(collection_path)
+    if archive.directory.is_dir() and archive.acquire():
+        archive.release()
 
 
 # Closing the profile or quitting must not leave an upload running.
@@ -95,12 +168,20 @@ def _collection_id(col: Collection) -> str:
     return value
 
 
-def prepare(mw: AnkiQt, *, automatic: bool, scheduled: bool = False) -> None:
+def prepare(
+    mw: AnkiQt, campaign: Campaign, *, automatic: bool, scheduled: bool = False
+) -> None:
     if _active is not None:
         if not scheduled:
             tooltip(tr.qt_misc_campaign_upload_in_progress(), parent=mw)
         return
     profile = mw.pm.profile
+    if scheduled and (
+        not enrolled(profile)
+        or profile[CONSENT] != campaign.consent
+        or not unmetered_connection()
+    ):
+        return
     newest = mw.col.db.scalar("select max(id) from revlog") or 0
     if scheduled and profile.get(LAST_REVIEW) == newest:
         # Nothing new to learn from since the last donation.
@@ -108,7 +189,25 @@ def prepare(mw: AnkiQt, *, automatic: bool, scheduled: bool = False) -> None:
         profile[REMINDER] = _next_month()
         mw.pm.save()
         return
-    Transfer(mw, newest, automatic=automatic, scheduled=scheduled).start()
+    archive = _Archive(mw.col.path)
+    if not archive.acquire():
+        if not scheduled:
+            show_info(tr.qt_misc_campaign_upload_in_progress(), parent=mw)
+        return
+    try:
+        archive.create()
+    except OSError as exc:
+        archive.release()
+        if not scheduled:
+            show_exception(parent=mw, exception=exc)
+        return
+    transfer = Transfer(
+        mw, newest, campaign, archive, automatic=automatic, scheduled=scheduled
+    )
+    try:
+        transfer.start()
+    except Exception as exc:
+        transfer._export_failed(exc)
 
 
 def _export(
@@ -131,11 +230,17 @@ def _export(
     ).failure(on_failure).run_in_background()
 
 
-def _upload(path: Path, collection_id: str) -> CampaignUpload:
+def _upload(
+    path: Path, collection_id: str, can_send: Callable[[], bool]
+) -> CampaignUpload:
     from aqt.donation_upload import CampaignUpload
 
     return CampaignUpload(
-        path, UPLOAD_BROKER, {"X-Collection-ID": collection_id}, MAX_DIRECT_BYTES
+        path,
+        UPLOAD_BROKER,
+        {"X-Collection-ID": collection_id},
+        MAX_DIRECT_BYTES,
+        can_send,
     )
 
 
@@ -178,23 +283,30 @@ class _UploadMode(Enum):
 
 class Transfer:
     def __init__(
-        self, mw: AnkiQt, newest_review: int, *, automatic: bool, scheduled: bool
+        self,
+        mw: AnkiQt,
+        newest_review: int,
+        campaign: Campaign,
+        archive: _Archive,
+        *,
+        automatic: bool,
+        scheduled: bool,
     ) -> None:
         self.mw = mw
         self.profile = mw.pm.profile
         self.newest_review = newest_review
+        self.consent = campaign.consent
         if scheduled:
             self._mode = _UploadMode.SCHEDULED
         elif not automatic:
             self._mode = _UploadMode.ONE_TIME
-        elif self.profile.get(AUTO_UPLOAD) is True:
+        elif enrolled(self.profile) and self.profile[CONSENT] == self.consent:
             self._mode = _UploadMode.KEEP_MONTHLY
         else:
             self._mode = _UploadMode.ENROLL_MONTHLY
-        self.directory = TemporaryDirectory(prefix="anki-donation-")
-        self.path = Path(self.directory.name) / "collection.colpkg"
+        self.archive = archive
+        self.path = archive.path
         self.exporting = False
-        self.needs_consent = False
         self.upload: CampaignUpload | None = None
         self.dialog: TransferDialog | None = None
 
@@ -250,7 +362,7 @@ class Transfer:
                 dialog.accept()
             dialog.deleteLater()
         if not self.exporting:
-            self.directory.cleanup()
+            self.archive.release()
 
     def cancel(self) -> None:
         if _active is self:
@@ -261,7 +373,7 @@ class Transfer:
     def _export_failed(self, exc: Exception) -> None:
         self.exporting = False
         if _active is not self:
-            self.directory.cleanup()
+            self.archive.release()
             return
         logger.warning("Campaign export failed (%s)", type(exc).__name__)
         self._finish(False)
@@ -272,7 +384,9 @@ class Transfer:
         profile = self.profile
         if _active is not self or self.mw.pm.profile is not profile:
             return False
-        if self.scheduled and profile.get(AUTO_UPLOAD) is not True:
+        if self._mode in (_UploadMode.SCHEDULED, _UploadMode.KEEP_MONTHLY) and (
+            not enrolled(profile) or profile[CONSENT] != self.consent
+        ):
             return False
         return (
             profile.get(SHARED_DECKS) == self.deck_ids
@@ -284,13 +398,16 @@ class Transfer:
         if not self._can_send():
             self._close()
             return
-        self.needs_consent = (
-            self.scheduled
-            and self.path.stat().st_size > MAX_DIRECT_BYTES
-            and not self.profile.get(RELAY_CONSENT)
-        )
-        if self.needs_consent:
-            # Asked once, so this one dialog may interrupt a background upload.
+        try:
+            large = self.path.stat().st_size > MAX_DIRECT_BYTES
+        except OSError as exc:
+            self._export_failed(exc)
+            return
+        if self.scheduled and (large or not unmetered_connection()):
+            self._close()
+            return
+        if large:
+            # A large manual upload asks separately each time it uses the relay.
             consent = CampaignDialog(
                 self.mw,
                 tr.qt_misc_campaign_large_monthly_consent(),
@@ -300,7 +417,7 @@ class Transfer:
             if not consent or not self._can_send():
                 self._close()
                 return
-        self.upload = _upload(self.path, self.collection_id)
+        self.upload = _upload(self.path, self.collection_id, self._can_send)
         if self.dialog is not None:
             self.dialog.show_progress(0)
             qconnect(self.upload.progress, self.dialog.show_progress)
@@ -315,12 +432,8 @@ class Transfer:
         enrolling = self._mode is _UploadMode.ENROLL_MONTHLY
         if enrolling:
             profile[AUTO_UPLOAD] = True
-        # A later opt-out takes precedence over a receipt from an earlier upload.
-        confirmed = (
-            enrolling or self._mode is _UploadMode.KEEP_MONTHLY or self.needs_consent
-        )
-        if confirmed and profile.get(AUTO_UPLOAD) is True:
-            profile[RELAY_CONSENT] = True
+            profile[CONSENT] = self.consent.copy()
+        profile.pop(RELAY_CONSENT, None)
         if enrolling or profile.get(REMINDER, 0) is not None:
             profile[REMINDER] = _next_month()
         profile[LAST_REVIEW] = self.newest_review
@@ -329,6 +442,9 @@ class Transfer:
 
     def _finish(self, success: bool) -> None:
         if _active is not self:
+            return
+        if self.upload is not None and not self._can_send():
+            self._close()
             return
         self._close()
         profile = self.profile

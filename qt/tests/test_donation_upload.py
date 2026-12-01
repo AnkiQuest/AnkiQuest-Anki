@@ -6,6 +6,7 @@ import json
 import socket
 import time
 from http.server import BaseHTTPRequestHandler, HTTPServer
+from io import BytesIO
 from threading import Event, Thread
 
 import pytest
@@ -73,7 +74,12 @@ def test_stalled_first_address_uses_second_without_repeating_request(
             broker = f"http://campaign.test:{server.server_port}/link"
             assert await asyncio.wait_for(
                 donation_upload._send_archive(
-                    archive, broker, {}, 4 if chunked else 100, lambda _: None
+                    archive,
+                    broker,
+                    {},
+                    4 if chunked else 100,
+                    lambda _: None,
+                    lambda: True,
                 ),
                 5,
             )
@@ -123,7 +129,11 @@ def test_cancel_closes_pending_connection(tmp_path, monkeypatch, waiting_for):
         monkeypatch.setattr(donation_upload, "DROPBOX_UPLOAD_PREFIX", link)
         Thread(target=server.serve_forever, daemon=True).start()
         worker = donation_upload.CampaignUpload(
-            archive, origin + "/link", {}, 4 if waiting_for == "chunk" else 100
+            archive,
+            origin + "/link",
+            {},
+            4 if waiting_for == "chunk" else 100,
+            lambda: True,
         )
         worker.start()
         try:
@@ -147,6 +157,68 @@ def serve(handler):
     server = HTTPServer(("127.0.0.1", 0), handler)
     Thread(target=server.serve_forever, daemon=True).start()
     return server, f"http://127.0.0.1:{server.server_port}"
+
+
+def test_withdrawing_consent_stops_the_current_request_body():
+    remaining = 17
+    data = b"x" * (64 * 1024 + remaining)
+    written = bytearray()
+
+    class Writer:
+        async def write(self, block):
+            written.extend(block)
+
+    body = donation_upload._ArchiveBody(
+        BytesIO(data), len(data), len(data), lambda _: None, lambda: not written
+    )
+    with pytest.raises(asyncio.CancelledError):
+        asyncio.run(body.write(Writer()))
+    assert bytes(written) == data[:-remaining]
+    assert body.remaining == remaining
+
+
+@pytest.mark.parametrize("withdraw_at", ["link", "first chunk", "retry"])
+def test_consent_is_checked_between_requests(tmp_path, monkeypatch, withdraw_at):
+    archive = tmp_path / "sample.colpkg"
+    archive.write_bytes(b"synthetic")
+    allowed = True
+    requests = []
+
+    class Writer:
+        async def write(self, block):
+            pass
+
+    async def transport(session, url, headers, body=None):
+        nonlocal allowed
+        requests.append(url.rsplit("/", 1)[-1])
+        if url.endswith("/link"):
+            allowed = False
+            return {"link": donation_upload.DROPBOX_UPLOAD_PREFIX + "sample"}
+        if url.endswith("/upload-session"):
+            return {"session": "sample", "offset": 0, "chunk_size": 4}
+        if withdraw_at == "retry":
+            allowed = False
+            raise donation_upload.CampaignStatusError(503)
+        await body.write(Writer())
+        allowed = False
+        return {"session": "next", "offset": 4, "chunk_size": 4}
+
+    monkeypatch.setattr(donation_upload, "_post", transport)
+    monkeypatch.setattr(donation_upload, "RETRY_DELAYS", (0,))
+    with pytest.raises(asyncio.CancelledError):
+        asyncio.run(
+            donation_upload._send_archive(
+                archive,
+                "https://campaign.invalid/link",
+                {},
+                100 if withdraw_at == "link" else 4,
+                lambda _: None,
+                lambda: allowed,
+            )
+        )
+    assert requests == (
+        ["link"] if withdraw_at == "link" else ["upload-session", "upload-chunk"]
+    )
 
 
 @pytest.mark.parametrize("failure", ["502", "drop"])
@@ -196,7 +268,12 @@ def test_transient_failure_is_retried(tmp_path, monkeypatch, chunked, failure):
     try:
         assert asyncio.run(
             donation_upload._send_archive(
-                archive, origin + "/link", {}, 4 if chunked else 100, lambda _: None
+                archive,
+                origin + "/link",
+                {},
+                4 if chunked else 100,
+                lambda _: None,
+                lambda: True,
             )
         )
     finally:
@@ -249,7 +326,7 @@ def test_rejected_cursor_is_not_retried(tmp_path, monkeypatch):
         with pytest.raises(donation_upload.CampaignStatusError) as error:
             asyncio.run(
                 donation_upload._send_archive(
-                    archive, origin + "/link", {}, 4, lambda _: None
+                    archive, origin + "/link", {}, 4, lambda _: None, lambda: True
                 )
             )
     finally:
@@ -283,7 +360,9 @@ def test_cancel_during_retry_backoff_returns_promptly(tmp_path, monkeypatch):
             answered.set()
 
     server, origin = serve(Handler)
-    worker = donation_upload.CampaignUpload(archive, origin + "/link", {}, 4)
+    worker = donation_upload.CampaignUpload(
+        archive, origin + "/link", {}, 4, lambda: True
+    )
     worker.start()
     try:
         assert answered.wait(5)

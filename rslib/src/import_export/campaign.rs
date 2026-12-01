@@ -2,6 +2,7 @@
 // License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
 
 use std::collections::HashMap;
+use std::path::Path;
 
 use anki_proto::import_export::campaign_review_counts::Group;
 use anki_proto::import_export::CampaignNotetypeSelection;
@@ -11,6 +12,7 @@ use serde_json::Map;
 use serde_json::Value;
 
 use super::gather::ExchangeData;
+use crate::deckconfig::DeckConfigInner;
 use crate::notes::field_checksum;
 use crate::prelude::*;
 use crate::text::strip_html_preserving_media_filenames;
@@ -95,6 +97,100 @@ fn preset_scheduling_other(other: &[u8]) -> Vec<u8> {
     }
 }
 
+/// Copy reviewed scheduling options. Free-form text and future preset fields
+/// stay at their default until their disclosure is reviewed.
+fn campaign_preset(source: DeckConfigInner) -> DeckConfigInner {
+    DeckConfigInner {
+        learn_steps: source.learn_steps,
+        relearn_steps: source.relearn_steps,
+        fsrs_params_4: source.fsrs_params_4,
+        fsrs_params_5: source.fsrs_params_5,
+        fsrs_params_6: source.fsrs_params_6,
+        fsrs_params_7: source.fsrs_params_7,
+        fsrs_minimum_interval_secs: source.fsrs_minimum_interval_secs,
+        fsrs_dynamic_desired_retention_enabled: source.fsrs_dynamic_desired_retention_enabled,
+        fsrs_dynamic_desired_retention_params: source.fsrs_dynamic_desired_retention_params,
+        fsrs_dynamic_desired_retention_weights: source.fsrs_dynamic_desired_retention_weights,
+        fsrs_dynamic_desired_retention_avg_drs: source.fsrs_dynamic_desired_retention_avg_drs,
+        fsrs_dynamic_desired_retention_min: source.fsrs_dynamic_desired_retention_min,
+        fsrs_dynamic_desired_retention_max: source.fsrs_dynamic_desired_retention_max,
+        fsrs_dynamic_desired_retention_fsrs_eq_weights: source
+            .fsrs_dynamic_desired_retention_fsrs_eq_weights,
+        fsrs_dynamic_desired_retention_fsrs_eq_drs: source
+            .fsrs_dynamic_desired_retention_fsrs_eq_drs,
+        fsrs_dynamic_desired_retention_clamp: source.fsrs_dynamic_desired_retention_clamp,
+        fsrs_dynamic_desired_retention_fixed_target_weights: source
+            .fsrs_dynamic_desired_retention_fixed_target_weights,
+        fsrs_dynamic_desired_retention_fixed_target_drs: source
+            .fsrs_dynamic_desired_retention_fixed_target_drs,
+        new_per_day: source.new_per_day,
+        reviews_per_day: source.reviews_per_day,
+        include_suspended_cards_in_learnable_pool: source.include_suspended_cards_in_learnable_pool,
+        suspended_card_order: source.suspended_card_order,
+        new_per_day_minimum: source.new_per_day_minimum,
+        initial_ease: source.initial_ease,
+        easy_multiplier: source.easy_multiplier,
+        hard_multiplier: source.hard_multiplier,
+        lapse_multiplier: source.lapse_multiplier,
+        interval_multiplier: source.interval_multiplier,
+        maximum_review_interval: source.maximum_review_interval,
+        minimum_lapse_interval: source.minimum_lapse_interval,
+        graduating_interval_good: source.graduating_interval_good,
+        graduating_interval_easy: source.graduating_interval_easy,
+        new_card_insert_order: source.new_card_insert_order,
+        new_card_gather_priority: source.new_card_gather_priority,
+        new_card_sort_order: source.new_card_sort_order,
+        new_mix: source.new_mix,
+        review_order: source.review_order,
+        interday_learning_mix: source.interday_learning_mix,
+        leech_action: source.leech_action,
+        leech_threshold: source.leech_threshold,
+        leech_only_if_young: source.leech_only_if_young,
+        rwkv_review_enabled: source.rwkv_review_enabled,
+        rwkv_review_batch_size: source.rwkv_review_batch_size,
+        rwkv_review_refresh_interval: source.rwkv_review_refresh_interval,
+        rwkv_review_refresh_on_exit: source.rwkv_review_refresh_on_exit,
+        rwkv_review_allow_same_day_review: source.rwkv_review_allow_same_day_review,
+        rwkv_review_instant_order_enabled: source.rwkv_review_instant_order_enabled,
+        rwkv_review_dynamic_preset_replay: source.rwkv_review_dynamic_preset_replay,
+        rwkv_review_candidate_refresh_enabled: source.rwkv_review_candidate_refresh_enabled,
+        rwkv_review_min_intervening_reviews: source.rwkv_review_min_intervening_reviews,
+        rwkv_review_min_elapsed_secs: source.rwkv_review_min_elapsed_secs,
+        rwkv_review_first_review_elapsed_from_card_creation: source
+            .rwkv_review_first_review_elapsed_from_card_creation,
+        rwkv_review_enforce_grade_order: source.rwkv_review_enforce_grade_order,
+        rwkv_review_minimum_reviews_per_day: source.rwkv_review_minimum_reviews_per_day,
+        rwkv_review_new_cards_ignore_minimum_reviews: source
+            .rwkv_review_new_cards_ignore_minimum_reviews,
+        same_day_reviews_ignore_review_limit: source.same_day_reviews_ignore_review_limit,
+        rwkv_review_precompute_next_card: source.rwkv_review_precompute_next_card,
+        disable_autoplay: source.disable_autoplay,
+        cap_answer_time_to_secs: source.cap_answer_time_to_secs,
+        show_timer: source.show_timer,
+        stop_timer_on_answer: source.stop_timer_on_answer,
+        seconds_to_show_question: source.seconds_to_show_question,
+        seconds_to_show_answer: source.seconds_to_show_answer,
+        question_action: source.question_action,
+        answer_action: source.answer_action,
+        wait_for_audio: source.wait_for_audio,
+        skip_question_when_replaying_answer: source.skip_question_when_replaying_answer,
+        bury_new: source.bury_new,
+        bury_reviews: source.bury_reviews,
+        bury_interday_learning: source.bury_interday_learning,
+        desired_retention: source.desired_retention,
+        easy_days_percentages: source.easy_days_percentages,
+        review_fuzz_base: source.review_fuzz_base,
+        review_fuzz_factor_short: source.review_fuzz_factor_short,
+        review_fuzz_factor_mid: source.review_fuzz_factor_mid,
+        review_fuzz_factor_long: source.review_fuzz_factor_long,
+        review_fuzz_enabled: source.review_fuzz_enabled,
+        fsrs_version: source.fsrs_version,
+        historical_retention: source.historical_retention,
+        other: preset_scheduling_other(&source.other),
+        ..Default::default()
+    }
+}
+
 // Filtered study does not change a card's home deck.
 const CAMPAIGN_CARDS: &str = "select c.id as cid, c.nid, n.mid,
     case when c.odid != 0 then c.odid else c.did end as home_deck_id
@@ -130,7 +226,13 @@ impl Collection {
         &mut self,
         request: ExportCampaignPackageRequest,
     ) -> Result<()> {
-        let directory = tempfile::tempdir()?;
+        // Keep the uncompressed snapshot next to the package so the desktop
+        // can remove both on profile open after an interrupted export.
+        let parent = Path::new(&request.out_path)
+            .parent()
+            .filter(|path| !path.as_os_str().is_empty())
+            .unwrap_or_else(|| Path::new("."));
+        let directory = tempfile::tempdir_in(parent)?;
         let mut snapshot = Self::new_minimal(directory.path().join("collection.anki2"))?;
         // The snapshot is discarded if the export fails, so it needs no
         // crash safety. Skipping it roughly halves the time the export holds
@@ -216,9 +318,7 @@ impl Collection {
         let mut deck_configs = self.gather_deck_configs(&decks, true)?;
         for config in &mut deck_configs {
             config.name = format!("Preset {}", config.id.0);
-            // Optimizer searches usually name decks or tags.
-            config.inner.param_search.clear();
-            config.inner.other = preset_scheduling_other(&config.inner.other);
+            config.inner = campaign_preset(std::mem::take(&mut config.inner));
         }
         let data = ExchangeData {
             notetypes,
@@ -370,6 +470,8 @@ mod tests {
         preset.inner.desired_retention = 0.83;
         preset.inner.new_per_day = 7;
         preset.inner.param_search = "private-paramsearch-8672".into();
+        preset.inner.new_card_gather_field = "private-gather-field-8672".into();
+        preset.inner.ignore_revlogs_before_date = "private-revlog-setting-8672".into();
         preset.inner.other = serde_json::to_vec(&serde_json::json!({
             "jschoreels.deckoptions": {"intraday_learning_mix": 1},
             "fsrsEvaluationSearch": "private-evalsearch-8672",
@@ -425,6 +527,8 @@ mod tests {
             "private-template-8672",
             "private-preset-8672",
             "private-paramsearch-8672",
+            "private-gather-field-8672",
+            "private-revlog-setting-8672",
             "private-evalsearch-8672",
             "private-parent-8672",
             "private-child-8672",
@@ -470,6 +574,8 @@ mod tests {
             copied_preset.inner,
             crate::deckconfig::DeckConfigInner {
                 param_search: String::new(),
+                new_card_gather_field: String::new(),
+                ignore_revlogs_before_date: String::new(),
                 other: copied_preset.inner.other.clone(),
                 ..preset.inner.clone()
             }

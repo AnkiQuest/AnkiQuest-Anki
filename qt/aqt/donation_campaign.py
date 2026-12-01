@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Callable
 from concurrent.futures import Future
 from dataclasses import dataclass
 from functools import partial
@@ -25,7 +26,6 @@ from aqt.qt import (
     QLocale,
     QPushButton,
     Qt,
-    QToolButton,
     QVBoxLayout,
     qconnect,
 )
@@ -36,10 +36,17 @@ if TYPE_CHECKING:
 
 CAMPAIGN_PAGE = "https://jschoreels.github.io/anki-rwkv/donations.html"
 STATUS_URL = "https://jschoreels.github.io/anki-rwkv/data/donations.json"
+UPLOAD_BROKER = (
+    "https://anki-rwkv-donations.jonathan-schoreels.workers.dev/v1/upload-link"
+)
 AUTO_UPLOAD = "donationCampaignAutomaticUpload"
 COLLECTION_ID = "donationCampaignCollectionId"
 RELAY_CONSENT = "donationCampaignLargeUploadConsent"
 REMINDER = "donationCampaignReminder"
+CONSENT = "donationCampaignConsent"
+# Change the version when the recipient, transport or disclosed data changes.
+DISCLOSURE_VERSION = "1"
+DROPBOX_REQUEST = re.compile(r"https://www\.dropbox\.com/request/[A-Za-z0-9]+/?")
 
 
 class DropboxRequestParser(HTMLParser):
@@ -49,10 +56,8 @@ class DropboxRequestParser(HTMLParser):
         if tag != "a":
             return
         url = dict(attrs).get("href")
-        if url and re.fullmatch(
-            r"https://www\.dropbox\.com/request/[A-Za-z0-9]+/?", url
-        ):
-            self.url = url
+        if url and DROPBOX_REQUEST.fullmatch(url):
+            self.url = url.rstrip("/")
 
 
 @dataclass(frozen=True)
@@ -60,10 +65,42 @@ class Campaign:
     request_url: str
     totals: tuple[int, int] | None
 
+    @property
+    def consent(self) -> dict[str, str]:
+        return {
+            "disclosure": DISCLOSURE_VERSION,
+            "broker": UPLOAD_BROKER,
+            "request": self.request_url,
+        }
 
-def _load_campaign() -> Campaign | None:
+
+def enrolled(profile: dict) -> bool:
+    record = profile.get(CONSENT)
+    if profile.get(AUTO_UPLOAD) is not True or not isinstance(record, dict):
+        return False
+    url = record.get("request")
+    return (
+        isinstance(url, str)
+        and DROPBOX_REQUEST.fullmatch(url) is not None
+        and record == Campaign(url, None).consent
+    )
+
+
+def stop_monthly(profile: dict) -> None:
+    from aqt.donation_transfer import cancel_for_profile
+
+    cancel_for_profile(profile)
+    for key in (AUTO_UPLOAD, CONSENT, RELAY_CONSENT):
+        profile.pop(key, None)
+
+
+def _load_campaign(allowed: Callable[[], bool]) -> Campaign | None:
+    if not allowed():
+        return None
     with HttpClient() as client:
         client.timeout = 5
+        # A redirect would contact a location outside the disclosed lookup.
+        client.session.max_redirects = 0
         parser = DropboxRequestParser()
         try:
             with client.get(CAMPAIGN_PAGE) as page:
@@ -74,6 +111,8 @@ def _load_campaign() -> Campaign | None:
         if not parser.url:
             return None
         totals = None
+        if not allowed():
+            return None
         try:
             with client.get(STATUS_URL) as status:
                 status.raise_for_status()
@@ -98,13 +137,12 @@ def setup_support_menu(mw: AnkiQt) -> None:
         menu.actionCampaignUpload.setEnabled(available)
         sharing.setEnabled(available)
         menu.actionStopMonthlyUploads.setEnabled(
-            profile is not None and profile.get(AUTO_UPLOAD) is True
+            profile is not None and enrolled(profile)
         )
 
-    def stop_monthly() -> None:
+    def stop() -> None:
         if (profile := mw.pm.profile) is not None:
-            profile.pop(AUTO_UPLOAD, None)
-            profile.pop(RELAY_CONSENT, None)
+            stop_monthly(profile)
             mw.pm.save()
 
     qconnect(menu.menuSupport.aboutToShow, update)
@@ -112,7 +150,7 @@ def setup_support_menu(mw: AnkiQt) -> None:
         menu.actionCampaignUpload.triggered, lambda: check_campaign(mw, manual=True)
     )
     qconnect(menu.actionCampaignDetails.triggered, lambda: openLink(CAMPAIGN_PAGE))
-    qconnect(menu.actionStopMonthlyUploads.triggered, stop_monthly)
+    qconnect(menu.actionStopMonthlyUploads.triggered, stop)
 
 
 def _offer_campaign(
@@ -126,10 +164,16 @@ def _offer_campaign(
     if not manual and mw.state != "deckBrowser":
         return
 
-    if not manual and profile.get(AUTO_UPLOAD) is True:
+    if not manual:
         from aqt import donation_transfer
 
-        donation_transfer.prepare(mw, automatic=True, scheduled=True)
+        if not enrolled(profile):
+            return
+        if profile[CONSENT] != campaign.consent:
+            stop_monthly(profile)
+            mw.pm.save()
+            return
+        donation_transfer.prepare(mw, campaign, automatic=True, scheduled=True)
     else:
         _invite(mw, campaign)
 
@@ -147,7 +191,12 @@ def check_campaign(
         tooltip(tr.qt_misc_campaign_upload_in_progress(), parent=mw)
         return
     due = profile.get(REMINDER, 0)
-    if not manual and (due is None or due > int_time()):
+    if not manual and (
+        not enrolled(profile)
+        or due is None
+        or due > int_time()
+        or not donation_transfer.unmetered_connection()
+    ):
         return
 
     def loaded(result: Future[Campaign | None]) -> None:
@@ -167,12 +216,16 @@ def check_campaign(
             )
 
     # A network check must not block the reviewer or collection operations.
+    lookup = partial(
+        _load_campaign,
+        lambda: mw.pm.profile is profile and (manual or enrolled(profile)),
+    )
     if manual:
         mw.taskman.with_progress(
-            _load_campaign, loaded, parent=mw, immediate=True, uses_collection=False
+            lookup, loaded, parent=mw, immediate=True, uses_collection=False
         )
     else:
-        mw.taskman.run_in_background(_load_campaign, loaded, uses_collection=False)
+        mw.taskman.run_in_background(lookup, loaded, uses_collection=False)
 
 
 class CampaignDialog(QDialog):
@@ -207,8 +260,7 @@ class CampaignDialog(QDialog):
         if result == QDialog.DialogCode.Accepted:
             return True
         if result == self.STOP_REMINDERS:
-            profile.pop(AUTO_UPLOAD, None)
-            profile.pop(RELAY_CONSENT, None)
+            stop_monthly(profile)
             profile[REMINDER] = None
         elif profile.get(REMINDER, 0) is not None:
             profile[REMINDER] = int_time() + 86_400
@@ -235,6 +287,7 @@ def _invite(mw: AnkiQt, campaign: Campaign) -> None:
             )
         )
     paragraphs.append(_link(CAMPAIGN_PAGE, tr.qt_misc_campaign_details()))
+    paragraphs.append(_link(campaign.request_url, tr.qt_misc_campaign_file_request()))
     dialog = CampaignDialog(
         mw,
         f"<h2>{escape(tr.qt_misc_campaign_heading())}</h2><p>"
@@ -276,29 +329,9 @@ def _invite(mw: AnkiQt, campaign: Campaign) -> None:
     preferences = QPushButton(tr.qt_misc_campaign_preferences())
     details.addWidget(preferences, 0, Qt.AlignmentFlag.AlignLeft)
     qconnect(preferences.clicked, edit_sharing)
-    transfer = QToolButton()
-    transfer.setText(tr.qt_misc_campaign_transfer())
-    transfer.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
-    transfer.setFocusPolicy(Qt.FocusPolicy.TabFocus)
-    transfer.setStyleSheet(
-        "QToolButton { background: transparent; border: 1px solid transparent; border-radius: 3px; }"
-        "QToolButton:focus { border-color: palette(highlight); }"
-    )
-    transfer.setArrowType(Qt.ArrowType.RightArrow)
-    transfer.setCheckable(True)
-    details.addWidget(transfer, 0, Qt.AlignmentFlag.AlignLeft)
     disclosure = QLabel(tr.qt_misc_campaign_consent())
+    disclosure.setObjectName("campaignDisclosure")
     disclosure.setWordWrap(True)
-    disclosure.hide()
-
-    def toggle_transfer(expanded: bool) -> None:
-        transfer.setArrowType(
-            Qt.ArrowType.DownArrow if expanded else Qt.ArrowType.RightArrow
-        )
-        disclosure.setVisible(expanded)
-        dialog.adjustSize()
-
-    qconnect(transfer.toggled, toggle_transfer)
     details.addWidget(disclosure)
     dialog.content.addWidget(group)
     monthly = QCheckBox(tr.qt_misc_campaign_monthly())
@@ -307,18 +340,23 @@ def _invite(mw: AnkiQt, campaign: Campaign) -> None:
     help_text.setWordWrap(True)
     help_text.setContentsMargins(22, 0, 0, 0)
     dialog.content.addWidget(help_text)
-    automatic = mw.pm.profile.get(AUTO_UPLOAD) is True
-    monthly.setChecked(automatic)
+    profile = mw.pm.profile
+    monthly.setChecked(enrolled(profile) and profile[CONSENT] == campaign.consent)
+
+    # Read the final choice before Qt deletes the dialog.
+    automatic = monthly.isChecked()
 
     def choose(checked: bool) -> None:
         nonlocal automatic
         automatic = checked
+        if not checked and mw.pm.profile is profile:
+            stop_monthly(profile)
+            mw.pm.save()
 
     qconnect(monthly.toggled, choose)
     if dialog.ask():
         if not automatic:
-            mw.pm.profile.pop(AUTO_UPLOAD, None)
-            mw.pm.profile.pop(RELAY_CONSENT, None)
+            stop_monthly(profile)
         from aqt import donation_transfer
 
-        donation_transfer.prepare(mw, automatic=automatic)
+        donation_transfer.prepare(mw, campaign, automatic=automatic)

@@ -16,6 +16,7 @@ from PyQt6.QtNetwork import (
     QLocalServer,
     QLocalSocket,
     QNetworkAccessManager,
+    QNetworkInformation,
     QNetworkProxy,
     QNetworkReply,
     QNetworkRequest,

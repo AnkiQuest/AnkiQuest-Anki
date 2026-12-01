@@ -452,7 +452,15 @@ class SharingDialog(QDialog):
 
     def accept(self) -> None:
         if self.mw.pm.profile is self.profile:
-            self.profile[SHARED_DECKS] = sorted(self.checked_deck_ids())
+            from aqt.donation_transfer import cancel_for_profile
+
+            decks = sorted(self.checked_deck_ids())
+            if (
+                self.profile.get(SHARED_DECKS) != decks
+                or self.profile.get(SHARING) != self.choices
+            ):
+                cancel_for_profile(self.profile)
+            self.profile[SHARED_DECKS] = decks
             self.profile[SHARING] = self.choices
             self.mw.pm.save()
         super().accept()

@@ -507,6 +507,9 @@ class AnkiQt(QMainWindow):
 
         self.setup_sound()
         self.flags = FlagManager(self)
+        from aqt.donation_transfer import cleanup_abandoned
+
+        cleanup_abandoned(self.col.path)
         profile_ready: Future[None] = Future()
         if not self.safeMode and not self.restoring_backup:
             from aqt.donation_campaign import check_campaign

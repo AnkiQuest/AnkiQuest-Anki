@@ -1,6 +1,8 @@
 # Copyright: Anki Software, LLC and contributors
 # License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
 
+import subprocess
+import sys
 from concurrent.futures import Future
 from types import SimpleNamespace
 from unittest.mock import MagicMock, Mock
@@ -36,10 +38,11 @@ class FakeUpload(QObject):
     progress = pyqtSignal(int)
     done = pyqtSignal(int)
 
-    def __init__(self, path, collection_id, inspect=None, result=True):
+    def __init__(self, path, collection_id, can_send, inspect=None, result=True):
         super().__init__()
         self.path = path
         self.collection_id = collection_id
+        self.can_send = can_send
         self.inspect = inspect
         self.result = result
         self.started = self.stopped = False
@@ -68,6 +71,15 @@ def run_immediately(task, done, **kwargs):
     future = Future()
     future.set_result(task())
     done(future)
+
+
+@pytest.mark.parametrize("profile", [{}, {campaign.AUTO_UPLOAD: True}])
+def test_unenrolled_or_unversioned_profile_makes_no_request(profile):
+    mw = Mock()
+    mw.pm.profile = profile
+    campaign.check_campaign(mw)
+    mw.taskman.run_in_background.assert_not_called()
+    mw.taskman.with_progress.assert_not_called()
 
 
 def add_review(col):
@@ -102,8 +114,8 @@ def test_invitation_waits_for_both_campaign_and_profile(
     result = Future()
     result.set_result(campaign.Campaign(REQUEST_URL, None))
 
-    campaign.check_campaign(mw, profile_ready=profile_ready)
-    loaded = mw.taskman.run_in_background.call_args.args[1]
+    campaign.check_campaign(mw, profile_ready=profile_ready, manual=True)
+    loaded = mw.taskman.with_progress.call_args.args[1]
     if profile_ready_first:
         profile_ready.set_result(None)
         invite.assert_not_called()
@@ -125,19 +137,31 @@ def test_campaign_requires_a_dropbox_request_but_totals_are_optional(monkeypatch
     response.__enter__.return_value = page
     page.text = '<a href="https://www.dropbox.com.example.org/request/x">Upload</a>'
     client.get.return_value = response
-    assert campaign._load_campaign() is None
+    assert campaign._load_campaign(lambda: True) is None
 
     page.text = f'<a href="{REQUEST_URL}">Upload</a>'
     client.get.side_effect = [response, ConnectionError()]
-    assert campaign._load_campaign() == campaign.Campaign(REQUEST_URL, None)
+    assert campaign._load_campaign(lambda: True) == campaign.Campaign(REQUEST_URL, None)
 
     page.json.return_value = {
         "donations": {"donors_with_reviews": 5, "reviews_unique": 42}
     }
     client.get.side_effect = [response, response]
-    assert campaign._load_campaign() == campaign.Campaign(REQUEST_URL, (5, 42))
+    assert campaign._load_campaign(lambda: True) == campaign.Campaign(
+        REQUEST_URL, (5, 42)
+    )
     client.get.side_effect = ConnectionError()
-    assert campaign._load_campaign() is None
+    assert campaign._load_campaign(lambda: True) is None
+
+
+def test_campaign_rechecks_consent_before_fetching_totals(monkeypatch):
+    http = MagicMock()
+    get = http.__enter__.return_value.get
+    get.return_value.__enter__.return_value.text = f'<a href="{REQUEST_URL}">Upload</a>'
+    monkeypatch.setattr(campaign, "HttpClient", lambda: http)
+    assert campaign._load_campaign(Mock(side_effect=[True, False])) is None
+    get.assert_called_once_with(campaign.CAMPAIGN_PAGE)
+    assert http.__enter__.return_value.session.max_redirects == 0
 
 
 @pytest.mark.parametrize(
@@ -209,7 +233,7 @@ def test_campaign_invitation_and_media_free_export(tmp_path, monkeypatch, choice
         mw.col.add_note(note, 1)
         QTimer.singleShot(0, click)
         before = QDateTime.currentDateTime().addMonths(1).toSecsSinceEpoch()
-        campaign.check_campaign(mw)
+        campaign.check_campaign(mw, manual=True)
         assert (
             mw.col.tr.qt_misc_campaign_status(
                 donors_formatted="5", reviews_formatted="42"
@@ -341,10 +365,20 @@ def test_one_time_upload_from_invitation(
     notify = Mock()
     monkeypatch.setattr(transfer, "show_info", notify)
 
+    def approve_relay_for_this_file():
+        dialog = app.activeModalWidget()
+        assert (
+            dialog.instructions.text()
+            == col.tr.qt_misc_campaign_large_monthly_consent()
+        )
+        dialog.proceed.click()
+
     def choose_one_time():
         dialog = app.activeModalWidget()
         assert dialog.proceed.text() == "Upload my collection"
         assert not dialog.findChild(campaign.QCheckBox).isChecked()
+        if chunked:
+            QTimer.singleShot(0, approve_relay_for_this_file)
         dialog.proceed.click()
 
     try:
@@ -379,6 +413,7 @@ def test_one_time_upload_from_invitation(
 
 
 def test_monthly_upload_enrollment_and_due_startup(tmp_path, monkeypatch):
+    monkeypatch.setattr(transfer, "unmetered_connection", lambda: True)
     monkeypatch.setenv("QT_QPA_PLATFORM", "offscreen")
     app = QApplication.instance() or QApplication(["anki-campaign-monthly"])
     mw = QWidget()
@@ -392,12 +427,12 @@ def test_monthly_upload_enrollment_and_due_startup(tmp_path, monkeypatch):
         result.set_result(task())
         done(result)
 
-    mw.taskman = SimpleNamespace(run_in_background=run)
+    mw.taskman = SimpleNamespace(run_in_background=run, with_progress=run)
     col = Collection(str(tmp_path / "test.anki2"))
     mw.col = col
     use_tr(monkeypatch, col)
     monkeypatch.setattr(
-        campaign, "_load_campaign", lambda: campaign.Campaign(REQUEST_URL, None)
+        campaign, "_load_campaign", lambda allowed: campaign.Campaign(REQUEST_URL, None)
     )
     notify = Mock()
     monkeypatch.setattr(transfer, "show_info", notify)
@@ -475,7 +510,7 @@ def test_monthly_upload_enrollment_and_due_startup(tmp_path, monkeypatch):
 
     try:
         QTimer.singleShot(0, enroll)
-        campaign.check_campaign(mw)
+        campaign.check_campaign(mw, manual=True)
         assert mw.pm.profile[campaign.AUTO_UPLOAD] is True
         campaign.check_campaign(mw)
         assert upload.call_count == notify.call_count == 1
@@ -511,7 +546,7 @@ def test_monthly_upload_enrollment_and_due_startup(tmp_path, monkeypatch):
         monkeypatch.setattr(campaign, "_invite", invitation)
         mw.pm.profile[campaign.REMINDER] = 0
         campaign.check_campaign(mw)
-        invitation.assert_called_once_with(mw, campaign.Campaign(REQUEST_URL, None))
+        invitation.assert_not_called()
         assert upload.call_count == 2
         checkbox.close()
     finally:
@@ -927,7 +962,12 @@ def scheduled(tmp_path, monkeypatch):
     col = Collection(str(tmp_path / "scheduled.anki2"))
     mw.col = col
     mw.pm = SimpleNamespace(
-        profile={campaign.AUTO_UPLOAD: True, campaign.REMINDER: 0}, save=Mock()
+        profile={
+            campaign.AUTO_UPLOAD: True,
+            campaign.REMINDER: 0,
+            campaign.CONSENT: campaign.Campaign(REQUEST_URL, None).consent,
+        },
+        save=Mock(),
     )
     mw.state = "deckBrowser"
     mw._unload_profile_and_exit_pending = False
@@ -941,8 +981,9 @@ def scheduled(tmp_path, monkeypatch):
     mw.taskman = SimpleNamespace(run_in_background=run, with_progress=run)
     use_tr(monkeypatch, col)
     monkeypatch.setattr(
-        campaign, "_load_campaign", lambda: campaign.Campaign(REQUEST_URL, None)
+        campaign, "_load_campaign", lambda allowed: campaign.Campaign(REQUEST_URL, None)
     )
+    monkeypatch.setattr(transfer, "unmetered_connection", lambda: True)
     monkeypatch.setattr(transfer, "int_time", lambda: 12345)
     env = SimpleNamespace(
         app=app,
@@ -967,8 +1008,8 @@ def scheduled(tmp_path, monkeypatch):
         if not env.defer_export:
             on_success()
 
-    def upload(path, collection_id):
-        env.uploads.append(FakeUpload(path, collection_id, result=env.result))
+    def upload(path, collection_id, can_send):
+        env.uploads.append(FakeUpload(path, collection_id, can_send, result=env.result))
         return env.uploads[-1]
 
     monkeypatch.setattr(transfer, "_export", export)
@@ -1002,23 +1043,189 @@ def test_scheduled_upload_runs_without_a_dialog(scheduled):
     )
 
 
+def test_preferences_opt_out_stops_an_active_upload(scheduled):
+    scheduled.result = None
+    campaign.check_campaign(scheduled.mw)
+    (upload,) = scheduled.uploads
+    checkbox = campaign.QCheckBox()
+    Preferences.update_profile(
+        SimpleNamespace(
+            prof=scheduled.profile,
+            form=SimpleNamespace(campaign_monthly=checkbox),
+            update_network=Mock(),
+        )
+    )
+    assert upload.stopped and not transfer.busy()
+    assert not upload.path.exists()
+    upload.finish(True)
+    assert not scheduled.profile.get(campaign.AUTO_UPLOAD)
+
+
+def test_support_menu_opt_out_stops_an_active_upload(scheduled):
+    from aqt.qt import QMenu
+
+    mw = scheduled.mw
+    menu = QMenu(mw)
+    stop = menu.addAction("Stop automatic research uploads")
+    mw.form = SimpleNamespace(
+        menuSupport=menu,
+        actionCampaignDetails=menu.addAction("Details"),
+        actionCampaignUpload=menu.addAction("Upload"),
+        actionStopMonthlyUploads=stop,
+    )
+    campaign.setup_support_menu(mw)
+    scheduled.result = None
+    campaign.check_campaign(mw)
+    (upload,) = scheduled.uploads
+    menu.aboutToShow.emit()
+    assert stop.isEnabled()
+    stop.trigger()
+    assert upload.stopped and not upload.can_send() and not upload.path.exists()
+    upload.finish(True)
+    menu.aboutToShow.emit()
+    assert not stop.isEnabled() and not campaign.enrolled(scheduled.profile)
+
+
+def test_small_monthly_receipt_does_not_grant_relay_consent(scheduled):
+    transfer.prepare(scheduled.mw, campaign.Campaign(REQUEST_URL, None), automatic=True)
+    assert scheduled.uploads and not scheduled.profile.get(campaign.RELAY_CONSENT)
+
+
+def test_later_applies_monthly_opt_out(scheduled, monkeypatch):
+    def later(dialog):
+        checkbox = dialog.findChild(campaign.QCheckBox)
+        assert checkbox.isChecked()
+        checkbox.setChecked(False)
+        return False
+
+    monkeypatch.setattr(campaign.CampaignDialog, "ask", later)
+    campaign._invite(scheduled.mw, campaign.Campaign(REQUEST_URL, None))
+    assert not scheduled.profile.get(campaign.AUTO_UPLOAD)
+    assert not scheduled.uploads
+
+
+@pytest.mark.parametrize("change", ["disclosure", "broker", "request"])
+def test_changed_terms_require_new_manual_consent(scheduled, monkeypatch, change):
+    fetch = Mock(return_value=campaign.Campaign(REQUEST_URL, None))
+    monkeypatch.setattr(campaign, "_load_campaign", fetch)
+    if change == "request":
+        fetch.return_value = campaign.Campaign(REQUEST_URL + "New", None)
+    else:
+        scheduled.profile[campaign.CONSENT][change] = "previous"
+    campaign.check_campaign(scheduled.mw)
+    assert fetch.call_count == (1 if change == "request" else 0)
+    assert not scheduled.exports and not scheduled.uploads
+    assert not campaign.enrolled(scheduled.profile)
+
+
+def test_scheduled_upload_skips_metered_and_large_files(scheduled, monkeypatch):
+    unmetered = Mock(return_value=False)
+    monkeypatch.setattr(transfer, "unmetered_connection", unmetered)
+    campaign.check_campaign(scheduled.mw)
+    assert not scheduled.exports
+    unmetered.return_value = True
+    monkeypatch.setattr(transfer, "MAX_DIRECT_BYTES", 1)
+    prompt = Mock()
+    monkeypatch.setattr(transfer.CampaignDialog, "ask", prompt)
+    campaign.check_campaign(scheduled.mw)
+    assert len(scheduled.exports) == 1
+    prompt.assert_not_called()
+    assert not scheduled.uploads and not scheduled.exports[0][0].exists()
+
+
+def test_large_manual_transfer_requires_separate_permission(scheduled, monkeypatch):
+    monkeypatch.setattr(transfer, "MAX_DIRECT_BYTES", 1)
+    scheduled.profile[campaign.RELAY_CONSENT] = True
+    prompt = Mock(return_value=False)
+    monkeypatch.setattr(transfer.CampaignDialog, "ask", prompt)
+    transfer.prepare(scheduled.mw, campaign.Campaign(REQUEST_URL, None), automatic=True)
+    prompt.assert_called_once()
+    assert not scheduled.uploads and not scheduled.exports[0][0].exists()
+
+
+def test_invitation_discloses_operator_and_export_before_upload(scheduled, monkeypatch):
+    def inspect(dialog):
+        disclosure = dialog.findChild(QLabel, "campaignDisclosure")
+        assert not disclosure.isHidden()
+        assert "Jonathan Schoreels" in dialog.instructions.text()
+        assert REQUEST_URL in dialog.instructions.text()
+        for item in (
+            "UTC offset",
+            "creation time",
+            "fields and templates",
+            "identifier",
+            "Cloudflare",
+            "Dropbox",
+        ):
+            assert item in disclosure.text()
+        return False
+
+    monkeypatch.setattr(campaign.CampaignDialog, "ask", inspect)
+    campaign._invite(scheduled.mw, campaign.Campaign(REQUEST_URL, None))
+    assert not scheduled.uploads
+
+
+def test_abandoned_archive_is_removed_on_reopen_without_touching_live_export(tmp_path):
+    collection = str(tmp_path / "synthetic.anki2")
+    unrelated = tmp_path / "my-export.colpkg"
+    unrelated.write_bytes(b"keep")
+    archive = transfer._Archive(collection)
+    assert archive.acquire()
+    archive.create()
+    archive.path.write_bytes(b"synthetic research export")
+    (archive.files / ".tmp-partial-package").write_bytes(b"partial export")
+    snapshot = archive.files / ".tmp-snapshot"
+    snapshot.mkdir()
+    (snapshot / "collection.anki2").write_bytes(b"synthetic SQLite snapshot")
+    transfer.cleanup_abandoned(collection)
+    assert archive.path.exists()
+    archive.lock.unlock()
+    # Exit another process without running any cleanup, leaving its real lock.
+    subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            "import os, sys\n"
+            "from PyQt6.QtCore import QLockFile\n"
+            "lock = QLockFile(sys.argv[1])\n"
+            "os._exit(0 if lock.tryLock(0) else 1)",
+            str(tmp_path / (transfer.ARCHIVE_FOLDER + ".lock")),
+        ],
+        check=True,
+    )
+    assert (tmp_path / (transfer.ARCHIVE_FOLDER + ".lock")).exists()
+    transfer.cleanup_abandoned(collection)
+    assert not archive.directory.exists() and unrelated.read_bytes() == b"keep"
+
+
+def test_unmarked_directory_is_preserved(tmp_path):
+    collection = str(tmp_path / "synthetic.anki2")
+    archive = transfer._Archive(collection)
+    archive.files.mkdir(parents=True)
+    personal = archive.files / "collection.colpkg"
+    personal.write_bytes(b"personal")
+    transfer.cleanup_abandoned(collection)
+    assert archive.acquire()
+    try:
+        with pytest.raises(FileExistsError):
+            archive.create()
+    finally:
+        archive.release()
+    assert personal.read_bytes() == b"personal"
+
+
 @pytest.mark.parametrize("changed", ["monthly", "decks", "fields"])
 def test_changed_consent_cancels_prepared_archive(scheduled, monkeypatch, changed):
-    monkeypatch.setattr(transfer, "MAX_DIRECT_BYTES", 1)
-
-    def change_sharing(dialog):
-        if changed == "monthly":
-            scheduled.profile.pop(campaign.AUTO_UPLOAD)
-        elif changed == "decks":
-            scheduled.profile[transfer.SHARED_DECKS].clear()
-        else:
-            scheduled.profile[transfer.SHARING].clear()
-        return True
-
-    monkeypatch.setattr(transfer.CampaignDialog, "ask", change_sharing)
+    scheduled.defer_export = True
     campaign.check_campaign(scheduled.mw)
-
     (export,) = scheduled.exports
+    if changed == "monthly":
+        scheduled.profile.pop(campaign.AUTO_UPLOAD)
+    elif changed == "decks":
+        scheduled.profile[transfer.SHARED_DECKS].clear()
+    else:
+        scheduled.profile[transfer.SHARING].clear()
+    export[1]()
     assert not scheduled.uploads
     assert not export[0].exists()
     assert not transfer.busy()
@@ -1053,7 +1260,9 @@ def test_scheduled_failures_are_reported_on_the_third_in_a_row(scheduled):
 
     # Manual uploads report a failure at once.
     scheduled.result = False
-    transfer.prepare(scheduled.mw, automatic=False)
+    transfer.prepare(
+        scheduled.mw, campaign.Campaign(REQUEST_URL, None), automatic=False
+    )
     assert scheduled.notify.call_count == 2
     assert scheduled.notify.call_args.args == (failed,)
     assert transfer.FAILED_UPLOADS not in scheduled.profile
@@ -1062,9 +1271,12 @@ def test_scheduled_failures_are_reported_on_the_third_in_a_row(scheduled):
 @pytest.mark.parametrize("background", [True, False])
 def test_receipt_keeps_opt_out(scheduled, monkeypatch, background):
     scheduled.result = None
-    monkeypatch.setattr(transfer, "MAX_DIRECT_BYTES", 1)
-    monkeypatch.setattr(transfer.CampaignDialog, "ask", lambda dialog: True)
-    transfer.prepare(scheduled.mw, automatic=True, scheduled=background)
+    transfer.prepare(
+        scheduled.mw,
+        campaign.Campaign(REQUEST_URL, None),
+        automatic=True,
+        scheduled=background,
+    )
     (upload,) = scheduled.uploads
 
     # The receipt can arrive after someone has stopped uploads and reminders.
@@ -1076,7 +1288,7 @@ def test_receipt_keeps_opt_out(scheduled, monkeypatch, background):
     assert not scheduled.profile.get(campaign.AUTO_UPLOAD)
     assert not scheduled.profile.get(campaign.RELAY_CONSENT)
     assert scheduled.profile[campaign.REMINDER] is None
-    assert transfer.LAST_REVIEW in scheduled.profile
+    assert transfer.LAST_REVIEW not in scheduled.profile
     assert not upload.path.exists()
 
 
@@ -1090,7 +1302,9 @@ def test_unchanged_review_history_skips_the_monthly_upload(scheduled):
     scheduled.tip.assert_not_called()
 
     # Manual uploads always proceed.
-    transfer.prepare(scheduled.mw, automatic=False)
+    transfer.prepare(
+        scheduled.mw, campaign.Campaign(REQUEST_URL, None), automatic=False
+    )
     assert len(scheduled.exports) == 1
 
     add_review(scheduled.col)
@@ -1104,7 +1318,9 @@ def test_manual_upload_shows_one_dialog_and_cancel_skips_the_upload(scheduled):
     tr = scheduled.col.tr
     scheduled.defer_export = True
     scheduled.result = None
-    transfer.prepare(scheduled.mw, automatic=False)
+    transfer.prepare(
+        scheduled.mw, campaign.Campaign(REQUEST_URL, None), automatic=False
+    )
     dialog = scheduled.mw.findChild(transfer.TransferDialog)
     assert dialog.isVisible() and dialog.isModal()
     assert dialog.label.text() == tr.qt_misc_campaign_preparing()
@@ -1130,7 +1346,9 @@ def test_manual_upload_shows_one_dialog_and_cancel_skips_the_upload(scheduled):
 
     # Cancelling while the export runs skips the upload once it finishes.
     scheduled.profile[campaign.REMINDER] = 0
-    transfer.prepare(scheduled.mw, automatic=False)
+    transfer.prepare(
+        scheduled.mw, campaign.Campaign(REQUEST_URL, None), automatic=False
+    )
     dialog = next(
         d for d in scheduled.mw.findChildren(transfer.TransferDialog) if d.isVisible()
     )
