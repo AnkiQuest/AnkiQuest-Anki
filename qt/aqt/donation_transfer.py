@@ -33,8 +33,10 @@ from aqt.donation_campaign import (
     enrolled,
 )
 from aqt.donation_sharing import (
+    DISCLOSURE_VERSION,
     SHARED_DECKS,
     SHARING,
+    SHARING_DISCLOSURE,
     Sharing,
     current_choices,
     current_deck_ids,
@@ -321,7 +323,7 @@ class Transfer:
         # Defer another attempt if export fails or the app quits mid-transfer.
         if profile.get(REMINDER, 0) is not None:
             profile[REMINDER] = int_time() + 86_400
-        self.choices = current_choices(self.mw.col.models.all(), profile.get(SHARING))
+        self.choices = current_choices(self.mw.col.models.all(), profile)
         self.deck_ids = sorted(
             current_deck_ids(
                 self.mw.col.decks.all_names_and_ids(include_filtered=False),
@@ -331,6 +333,7 @@ class Transfer:
         # Keep the exported selections independent of edits in the active profile.
         profile[SHARED_DECKS] = self.deck_ids.copy()
         profile[SHARING] = deepcopy(self.choices)
+        profile[SHARING_DISCLOSURE] = DISCLOSURE_VERSION
         self.mw.pm.save()
         self.collection_id = _collection_id(self.mw.col)
         if not self.scheduled:
@@ -390,6 +393,7 @@ class Transfer:
             return False
         return (
             profile.get(SHARED_DECKS) == self.deck_ids
+            and profile.get(SHARING_DISCLOSURE) == DISCLOSURE_VERSION
             and profile.get(SHARING) == self.choices
         )
 

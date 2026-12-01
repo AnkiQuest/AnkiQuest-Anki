@@ -16,7 +16,7 @@ from requests.exceptions import RequestException
 
 from anki.httpclient import HttpClient
 from anki.utils import int_time
-from aqt.donation_sharing import SharingDialog, describe_sharing
+from aqt.donation_sharing import DISCLOSURE_VERSION, SharingDialog, describe_sharing
 from aqt.qt import (
     QCheckBox,
     QDialog,
@@ -35,6 +35,11 @@ if TYPE_CHECKING:
     from aqt.main import AnkiQt
 
 CAMPAIGN_PAGE = "https://jschoreels.github.io/anki-rwkv/donations.html"
+PUBLICATION_FAQ = (
+    "https://github.com/JSchoreels/anki/blob/"
+    "9678893b4b379bf96cb2883f97db551e7c179962/FAQ.md"
+    "#will-the-donated-review-dataset-be-made-public"
+)
 STATUS_URL = "https://jschoreels.github.io/anki-rwkv/data/donations.json"
 UPLOAD_BROKER = (
     "https://anki-rwkv-donations.jonathan-schoreels.workers.dev/v1/upload-link"
@@ -44,8 +49,6 @@ COLLECTION_ID = "donationCampaignCollectionId"
 RELAY_CONSENT = "donationCampaignLargeUploadConsent"
 REMINDER = "donationCampaignReminder"
 CONSENT = "donationCampaignConsent"
-# Change the version when the recipient, transport or disclosed data changes.
-DISCLOSURE_VERSION = "1"
 DROPBOX_REQUEST = re.compile(r"https://www\.dropbox\.com/request/[A-Za-z0-9]+/?")
 
 
@@ -275,6 +278,8 @@ def _link(url: str, label: str) -> str:
 def _invite(mw: AnkiQt, campaign: Campaign) -> None:
     paragraphs = [
         escape(tr.qt_misc_campaign_invitation()),
+        f"{escape(tr.qt_misc_campaign_publication())} "
+        + _link(PUBLICATION_FAQ, tr.qt_misc_campaign_publication_faq()),
     ]
     if campaign.totals is not None:
         donors, reviews = campaign.totals

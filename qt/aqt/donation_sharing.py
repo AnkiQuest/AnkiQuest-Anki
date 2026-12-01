@@ -34,6 +34,9 @@ if TYPE_CHECKING:
 
 SHARING = "donationCampaignSharing"
 SHARED_DECKS = "donationCampaignDeckIds"
+SHARING_DISCLOSURE = "donationCampaignSharingDisclosure"
+# A change to the recipient, transport or published data requires fresh consent.
+DISCLOSURE_VERSION = "2"
 
 
 class NotetypeChoice(TypedDict):
@@ -55,28 +58,28 @@ def _all_keys(model: dict[str, Any], group: str) -> list[str]:
     return [_key(item) for item in model[group]]
 
 
-def current_choices(
-    models: list[dict[str, Any]], saved: dict[str, dict[str, Any]] | None
-) -> Sharing:
+def current_choices(models: list[dict[str, Any]], profile: dict[str, Any]) -> Sharing:
     # New note types, fields and templates start unchecked once the user has
     # saved a selection. Saved types without "include" predate that key and
     # were shared, so they stay included.
     choices: Sharing = {}
+    saved = profile.get(SHARING)
+    content_confirmed = profile.get(SHARING_DISCLOSURE) == DISCLOSURE_VERSION
     for model in models:
         mid = str(model["id"])
         if saved is None:
-            choices[mid] = {
-                "include": True,
-                "flds": _all_keys(model, "flds"),
-                "tmpls": _all_keys(model, "tmpls"),
-            }
+            choices[mid] = {"include": True, "flds": [], "tmpls": []}
             continue
         remembered = saved.get(mid)
         if remembered is None:
             choices[mid] = {"include": False, "flds": [], "tmpls": []}
             continue
         flds, tmpls = (
-            [key for key in _all_keys(model, group) if key in remembered.get(group, [])]
+            [
+                key
+                for key in _all_keys(model, group)
+                if content_confirmed and key in remembered.get(group, [])
+            ]
             for group in ("flds", "tmpls")
         )
         choices[mid] = {
@@ -96,13 +99,16 @@ def describe_sharing(col: Collection, profile: dict[str, Any]) -> str:
     decks = col.decks.all_names_and_ids(include_filtered=False)
     selected_decks = current_deck_ids(decks, profile.get(SHARED_DECKS))
     models = col.models.all()
-    choices = current_choices(models, profile.get(SHARING))
+    choices = current_choices(models, profile)
     included = [m for m in models if choices[str(m["id"])]["include"]]
     selected = sum(len(choices[str(m["id"])]["flds"]) for m in included)
     total = sum(len(m["flds"]) for m in included)
     if not included or not selected_decks:
         return col.tr.qt_misc_campaign_sharing_empty()
-    if not selected:
+    layouts = sum(len(choices[str(m["id"])]["tmpls"]) for m in included)
+    if not selected and not layouts:
+        fields = col.tr.qt_misc_campaign_sharing_history()
+    elif not selected:
         fields = col.tr.qt_misc_campaign_sharing_nothing()
     elif selected == total and len(included) == len(models):
         fields = col.tr.qt_misc_campaign_sharing_all(notetype_count=len(models))
@@ -112,6 +118,10 @@ def describe_sharing(col: Collection, profile: dict[str, Any]) -> str:
             total=total,
             included_count=len(included),
             notetype_count=len(models),
+        )
+    if selected or layouts:
+        fields += " " + col.tr.qt_misc_campaign_layout_count(
+            selected=layouts, total=sum(len(m["tmpls"]) for m in included)
         )
     return (
         col.tr.qt_misc_campaign_deck_count(
@@ -152,7 +162,7 @@ class SharingDialog(QDialog):
         self.profile = mw.pm.profile
         self.trs = mw.col.tr
         self.models = sorted(mw.col.models.all(), key=lambda m: m["name"].casefold())
-        self.choices = current_choices(self.models, self.profile.get(SHARING))
+        self.choices = current_choices(self.models, self.profile)
         self.setWindowTitle(self.trs.qt_misc_campaign_preferences())
         self.resize(760, 540)
 
@@ -395,18 +405,7 @@ class SharingDialog(QDialog):
         self.update_review_count()
 
     def set_include(self, row: int, include: bool) -> None:
-        model = self.models[row]
-        choice = self.choices[str(model["id"])]
-        # Restore the existing include-all default for an unconfigured type.
-        if (
-            include
-            and not choice["include"]
-            and not choice["flds"]
-            and not choice["tmpls"]
-        ):
-            choice["flds"] = _all_keys(model, "flds")
-            choice["tmpls"] = _all_keys(model, "tmpls")
-        choice["include"] = include
+        self.choices[str(self.models[row]["id"])]["include"] = include
 
     def toggle_type(self, item: QListWidgetItem) -> None:
         row = self.types.row(item)
@@ -462,5 +461,6 @@ class SharingDialog(QDialog):
                 cancel_for_profile(self.profile)
             self.profile[SHARED_DECKS] = decks
             self.profile[SHARING] = self.choices
+            self.profile[SHARING_DISCLOSURE] = DISCLOSURE_VERSION
             self.mw.pm.save()
         super().accept()

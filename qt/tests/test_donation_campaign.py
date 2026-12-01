@@ -73,6 +73,19 @@ def run_immediately(task, done, **kwargs):
     done(future)
 
 
+def select_all_content(models):
+    from aqt.donation_sharing import _all_keys
+
+    return {
+        str(model["id"]): {
+            "include": True,
+            "flds": _all_keys(model, "flds"),
+            "tmpls": _all_keys(model, "tmpls"),
+        }
+        for model in models
+    }
+
+
 @pytest.mark.parametrize("profile", [{}, {campaign.AUTO_UPLOAD: True}])
 def test_unenrolled_or_unversioned_profile_makes_no_request(profile):
     mw = Mock()
@@ -494,8 +507,9 @@ def test_monthly_upload_enrollment_and_due_startup(tmp_path, monkeypatch):
             excluded_deck.setCheckState(Qt.CheckState.Unchecked)
             (basic,) = editor.types.findItems("Basic", Qt.MatchFlag.MatchExactly)
             editor.types.setCurrentItem(basic)
-            editor.fields.item(0).setCheckState(Qt.CheckState.Unchecked)
-            editor.templates.item(0).setCheckState(Qt.CheckState.Unchecked)
+            assert editor.fields.item(0).checkState() == Qt.CheckState.Unchecked
+            assert editor.templates.item(0).checkState() == Qt.CheckState.Unchecked
+            editor.fields.item(1).setCheckState(Qt.CheckState.Checked)
             buttons = editor.findChild(QDialogButtonBox).buttons()
             next(b for b in buttons if b.text() == "Save preferences").click()
 
@@ -588,15 +602,17 @@ def test_sharing_preferences_follow_note_types_and_survive_reopening(
         dialog = open_editor()
         select_type(dialog, "Basic (and reversed card)")
         assert [dialog.fields.item(i).checkState() for i in range(2)] == [
-            checked,
-            checked,
+            unchecked,
+            unchecked,
         ]
+        assert all(dialog.templates.item(i).checkState() == unchecked for i in range(2))
+        dialog.fields.item(1).setCheckState(checked)
+        dialog.templates.item(0).setCheckState(checked)
         dialog.search.setText("front")
         assert dialog.fields.item(1).isHidden()
-        dialog.fields.item(0).setCheckState(unchecked)
-        dialog.templates.item(1).setCheckState(unchecked)
         select_type(dialog, "Basic")
-        assert dialog.fields.item(0).checkState() == checked
+        assert dialog.fields.item(0).checkState() == unchecked
+        dialog.fields.item(0).setCheckState(checked)
         click(dialog, "Save preferences")
         assert SHARING in mw.pm.profile
 
@@ -672,17 +688,19 @@ def test_note_types_can_be_excluded_and_bulk_toggled(tmp_path, monkeypatch):
         dialog = open_editor()
         assert set(states(dialog.types)) == {checked}
         select_type(dialog, reversed_name)
-        dialog.fields.item(0).setCheckState(unchecked)
+        dialog.fields.item(1).setCheckState(checked)
+        dialog.templates.item(1).setCheckState(checked)
         type_item(dialog, reversed_name).setCheckState(unchecked)
         assert editable(dialog) == {False}
         assert states(dialog.fields) == [unchecked, checked]
         type_item(dialog, reversed_name).setCheckState(checked)
         assert editable(dialog) == {True}
         assert states(dialog.fields) == [unchecked, checked]
-        assert states(dialog.templates) == [checked, checked]
+        assert states(dialog.templates) == [unchecked, checked]
 
         # Field buttons act only on the fields the search leaves visible.
         select_type(dialog, "Basic")
+        dialog.fields.item(1).setCheckState(checked)
         dialog.search.setText("front")
         dialog.exclude_fields.click()
         assert states(dialog.fields) == [unchecked, checked]
@@ -694,13 +712,15 @@ def test_note_types_can_be_excluded_and_bulk_toggled(tmp_path, monkeypatch):
         dialog.search.setText("")
         assert states(dialog.fields) == [checked, unchecked]
 
-        # Including a type with nothing selected selects all of it.
+        # Choosing a type for study history leaves its content choices alone.
         select_type(dialog, "Cloze")
         dialog.exclude_fields.click()
         dialog.templates.item(0).setCheckState(unchecked)
         type_item(dialog, "Cloze").setCheckState(unchecked)
         type_item(dialog, "Cloze").setCheckState(checked)
-        assert set(states(dialog.fields)) == set(states(dialog.templates)) == {checked}
+        assert (
+            set(states(dialog.fields)) == set(states(dialog.templates)) == {unchecked}
+        )
 
         dialog.exclude_types.click()
         assert set(states(dialog.types)) == {unchecked}
@@ -740,7 +760,12 @@ def test_note_types_can_be_excluded_and_bulk_toggled(tmp_path, monkeypatch):
 
 
 def test_saved_note_types_without_include_stay_included():
-    from aqt.donation_sharing import current_choices
+    from aqt.donation_sharing import (
+        DISCLOSURE_VERSION,
+        SHARING,
+        SHARING_DISCLOSURE,
+        current_choices,
+    )
 
     model = {
         "id": 7,
@@ -748,15 +773,17 @@ def test_saved_note_types_without_include_stay_included():
         "tmpls": [{"id": 3, "name": "Card 1"}],
     }
     saved = {"7": {"flds": ["id:1:Front"], "tmpls": []}}
-    assert current_choices([model], saved) == {
-        "7": {"include": True, "flds": ["id:1:Front"], "tmpls": []}
-    }
-    assert current_choices([model], {})["7"]["include"] is False
-    assert current_choices([model], None)["7"] == {
-        "include": True,
-        "flds": ["id:1:Front", "id:2:Back"],
-        "tmpls": ["id:3:Card 1"],
-    }
+    history_only = {"include": True, "flds": [], "tmpls": []}
+    assert current_choices([model], {})["7"] == history_only
+    assert current_choices([model], {SHARING: saved})["7"] == history_only
+    assert (
+        current_choices([model], {SHARING: saved, SHARING_DISCLOSURE: "1"})["7"]
+        == history_only
+    )
+    assert current_choices(
+        [model], {SHARING: saved, SHARING_DISCLOSURE: DISCLOSURE_VERSION}
+    ) == {"7": {"include": True, "flds": ["id:1:Front"], "tmpls": []}}
+    assert current_choices([model], {SHARING: {}})["7"]["include"] is False
 
 
 @pytest.mark.parametrize("scope", ["intersection", "no decks", "no types"])
@@ -866,7 +893,10 @@ def test_export_matches_deck_and_type_review_preview(tmp_path, monkeypatch, scop
         copy.close()
 
 
-def test_selected_fields_and_layouts_exclude_private_editor_and_addon_data(tmp_path):
+@pytest.mark.parametrize("include_content", [False, True])
+def test_export_preserves_history_and_only_explicitly_selected_content(
+    tmp_path, include_content
+):
     from anki._backend import RustBackend
     from aqt.donation_sharing import current_choices, export_campaign
 
@@ -878,6 +908,7 @@ def test_selected_fields_and_layouts_exclude_private_editor_and_addon_data(tmp_p
         model["flds"][0]["font"] = "private-editor-font"
         model["tmpls"][0]["addonPayload"] = "private-template-extension"
         model["tmpls"][0]["bfont"] = "private-browser-font"
+        model["tmpls"][0]["qfmt"] = "sample-selected-layout {{Front}}"
         col.models.update_dict(model)
         stored = col.models.by_name("Basic")
         assert stored["flds"][0]["addonPayload"] == "private-field-extension"
@@ -887,7 +918,19 @@ def test_selected_fields_and_layouts_exclude_private_editor_and_addon_data(tmp_p
         note = col.new_note(stored)
         note.fields = ["synthetic chosen front", "synthetic chosen back"]
         col.add_note(note, 1)
-        export_campaign(col, package, current_choices([stored], None), [1], "sample")
+        (card,) = note.cards()
+        card.start_timer()
+        col.sched.answerCard(card, 3)
+        choices = (
+            select_all_content([stored])
+            if include_content
+            else current_choices([stored], {})
+        )
+        export_campaign(col, package, choices, [1], "sample")
+        assert col.get_note(note.id).fields == [
+            "synthetic chosen front",
+            "synthetic chosen back",
+        ]
     finally:
         col.close()
 
@@ -899,7 +942,9 @@ def test_selected_fields_and_layouts_exclude_private_editor_and_addon_data(tmp_p
         media_db=str(tmp_path / "media.db"),
     )
     data = destination.read_bytes()
-    assert b"synthetic chosen front" in data
+    assert (b"synthetic chosen front" in data) is include_content
+    assert (b"synthetic chosen back" in data) is include_content
+    assert (b"sample-selected-layout" in data) is include_content
     for private in (
         b"private-field-extension",
         b"private-template-extension",
@@ -907,10 +952,16 @@ def test_selected_fields_and_layouts_exclude_private_editor_and_addon_data(tmp_p
         b"private-browser-font",
     ):
         assert private not in data, private
+    copy = Collection(str(destination))
+    try:
+        assert copy.find_notes("") == [note.id]
+        assert copy.db.list("select cid from revlog") == [card.id]
+    finally:
+        copy.close()
 
 
 def test_invitation_shows_the_current_sharing_state(tmp_path, monkeypatch):
-    from aqt.donation_sharing import SHARING, current_choices
+    from aqt.donation_sharing import DISCLOSURE_VERSION, SHARING, SHARING_DISCLOSURE
     from aqt.qt import QPushButton
 
     monkeypatch.setenv("QT_QPA_PLATFORM", "offscreen")
@@ -944,34 +995,50 @@ def test_invitation_shows_the_current_sharing_state(tmp_path, monkeypatch):
             mw.pm.profile.pop(SHARING, None)
         else:
             mw.pm.profile[SHARING] = saved
+            mw.pm.profile[SHARING_DISCLOSURE] = DISCLOSURE_VERSION
         QTimer.singleShot(0, read_state(then))
         campaign._invite(mw, campaign.Campaign(REQUEST_URL, None))
         return shown[-1]
 
     try:
-        assert invite(None) == deck_summary + col.tr.qt_misc_campaign_sharing_all(
-            notetype_count=len(models)
-        )
+        assert invite(None) == deck_summary + col.tr.qt_misc_campaign_sharing_history()
         assert invite({}) == col.tr.qt_misc_campaign_sharing_empty()
         # Fields of excluded note types do not count.
-        choices = current_choices(models, None)
+        choices = select_all_content(models)
         basic = col.models.by_name("Basic")
         choices[str(basic["id"])]["flds"] = choices[str(basic["id"])]["flds"][:1]
         cloze = col.models.by_name("Cloze")
         choices[str(cloze["id"])]["include"] = False
         included = [m for m in models if m["id"] != cloze["id"]]
+        layout_total = sum(len(m["tmpls"]) for m in included)
         assert invite(choices) == deck_summary + col.tr.qt_misc_campaign_sharing_some(
             selected=sum(len(m["flds"]) for m in included) - 1,
             total=sum(len(m["flds"]) for m in included),
             included_count=len(included),
             notetype_count=len(models),
+        ) + " " + col.tr.qt_misc_campaign_layout_count(
+            selected=layout_total, total=layout_total
+        )
+        for choice in choices.values():
+            choice["flds"] = []
+        assert (
+            invite(choices)
+            == deck_summary
+            + col.tr.qt_misc_campaign_sharing_nothing()
+            + " "
+            + col.tr.qt_misc_campaign_layout_count(
+                selected=layout_total, total=layout_total
+            )
         )
 
-        def include_everything(dialog):
+        def include_all_fields(dialog):
             def save():
                 editor = app.activeModalWidget()
                 assert isinstance(editor, campaign.SharingDialog)
                 editor.include_types.click()
+                for row in range(editor.types.count()):
+                    editor.types.setCurrentRow(row)
+                    editor.include_fields.click()
                 buttons = editor.findChild(QDialogButtonBox).buttons()
                 next(b for b in buttons if b.text() == "Save preferences").click()
 
@@ -985,9 +1052,11 @@ def test_invitation_shows_the_current_sharing_state(tmp_path, monkeypatch):
             later(dialog)
 
         assert invite(
-            {}, include_everything
+            {}, include_all_fields
         ) == deck_summary + col.tr.qt_misc_campaign_sharing_all(
             notetype_count=len(models)
+        ) + " " + col.tr.qt_misc_campaign_layout_count(
+            selected=0, total=sum(len(m["tmpls"]) for m in models)
         )
         assert shown[-2] == col.tr.qt_misc_campaign_sharing_empty()
         prepare.assert_not_called()
@@ -1161,6 +1230,45 @@ def test_changed_terms_require_new_manual_consent(scheduled, monkeypatch, change
     assert not campaign.enrolled(scheduled.profile)
 
 
+def test_prepublication_consent_needs_explicit_reenrollment(scheduled, monkeypatch):
+    profile = scheduled.profile
+    profile[campaign.CONSENT]["disclosure"] = "1"
+    profile[transfer.SHARING] = select_all_content(scheduled.col.models.all())
+    current = campaign.Campaign(REQUEST_URL, None)
+    lookup = Mock(return_value=current)
+    monkeypatch.setattr(campaign, "_load_campaign", lookup)
+    campaign.check_campaign(scheduled.mw)
+    lookup.assert_not_called()
+    assert not scheduled.exports and not scheduled.uploads
+
+    monkeypatch.setattr(campaign.CampaignDialog, "ask", lambda dialog: False)
+    campaign.check_campaign(scheduled.mw, manual=True)
+    lookup.assert_called_once()
+    campaign.check_campaign(scheduled.mw)
+    lookup.assert_called_once()
+    assert not scheduled.exports and not scheduled.uploads
+
+    def reenroll(dialog):
+        assert "MIT License" in dialog.instructions.text()
+        assert (
+            "Study history and metadata only"
+            in dialog.findChild(QLabel, "campaignSharingState").text()
+        )
+        monthly = dialog.findChild(campaign.QCheckBox)
+        assert not monthly.isChecked()
+        monthly.setChecked(True)
+        return True
+
+    monkeypatch.setattr(campaign.CampaignDialog, "ask", reenroll)
+    campaign.check_campaign(scheduled.mw, manual=True)
+    assert len(scheduled.uploads) == 1
+    assert profile[campaign.CONSENT] == current.consent
+    assert profile[campaign.CONSENT]["disclosure"] != "1"
+    assert all(
+        not c["flds"] and not c["tmpls"] for c in profile[transfer.SHARING].values()
+    )
+
+
 def test_scheduled_upload_skips_metered_and_large_files(scheduled, monkeypatch):
     unmetered = Mock(return_value=False)
     monkeypatch.setattr(transfer, "unmetered_connection", unmetered)
@@ -1192,6 +1300,16 @@ def test_invitation_discloses_operator_and_export_before_upload(scheduled, monke
         assert not disclosure.isHidden()
         assert "Jonathan Schoreels" in dialog.instructions.text()
         assert REQUEST_URL in dialog.instructions.text()
+        for item in (
+            "publish anonymized review logs",
+            "MIT License",
+            "card text",
+            "privacy",
+            "copyright",
+            "removal from future releases",
+            "will-the-donated-review-dataset-be-made-public",
+        ):
+            assert item in dialog.instructions.text()
         for item in (
             "UTC offset",
             "creation time",
@@ -1257,7 +1375,7 @@ def test_unmarked_directory_is_preserved(tmp_path):
     assert personal.read_bytes() == b"personal"
 
 
-@pytest.mark.parametrize("changed", ["monthly", "decks", "fields"])
+@pytest.mark.parametrize("changed", ["monthly", "decks", "fields", "disclosure"])
 def test_changed_consent_cancels_prepared_archive(scheduled, monkeypatch, changed):
     scheduled.defer_export = True
     campaign.check_campaign(scheduled.mw)
@@ -1266,6 +1384,8 @@ def test_changed_consent_cancels_prepared_archive(scheduled, monkeypatch, change
         scheduled.profile.pop(campaign.AUTO_UPLOAD)
     elif changed == "decks":
         scheduled.profile[transfer.SHARED_DECKS].clear()
+    elif changed == "disclosure":
+        scheduled.profile[transfer.SHARING_DISCLOSURE] = "1"
     else:
         scheduled.profile[transfer.SHARING].clear()
     export[1]()
