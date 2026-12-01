@@ -244,3 +244,41 @@ fn fsrs_params_stripped_on_export_without_scheduling() {
     assert!(conf.inner.fsrs_params_5.is_empty());
     assert!(conf.inner.fsrs_params_6.is_empty());
 }
+
+#[test]
+fn import_keeps_cards_when_fsrs_repair_fails() -> Result<()> {
+    let (mut source, directory) = open_fs_test_collection("fsrs-repair-source");
+    let (mut target, _target_dir) = open_fs_test_collection("fsrs-repair-target");
+    NoteAdder::basic(&mut source).add(&mut source);
+    let card = source.get_first_card();
+    source.storage.db.execute(
+        r#"update cards set data = '{"s":20.0,"d":6.0}' where id = ?"#,
+        [card.id],
+    )?;
+    let path = directory.path().join("foreign.apkg");
+    source.export_apkg(
+        &path,
+        ExportAnkiPackageOptions {
+            with_scheduling: true,
+            ..Default::default()
+        },
+        SearchNode::WholeCollection,
+        None,
+    )?;
+    // The card insert succeeds; only the subsequent local repair fails.
+    target.storage.db.execute_batch(
+        "create temp trigger reject_repair before update of data on cards
+         begin select raise(abort, 'fixture FSRS repair failure'); end",
+    )?;
+    target.import_apkg(
+        &path,
+        ImportAnkiPackageOptions {
+            with_scheduling: true,
+            ..Default::default()
+        },
+    )?;
+    let imported = target.storage.get_card(card.id)?.unwrap();
+    assert_eq!(imported.memory_state.unwrap().stability, 20.0);
+    assert!(target.storage.get_note(imported.note_id)?.is_some());
+    Ok(())
+}

@@ -8356,8 +8356,9 @@ impl Linear {
         }
         let weight_by_input = self.weight_values();
 
-        debug_assert_eq!(input.len(), self.input);
-        debug_assert_eq!(out.len(), self.output);
+        assert_eq!(input.len(), self.input);
+        assert_eq!(out.len(), self.output);
+        assert_eq!(self.input.checked_mul(self.output), Some(weight_by_input.len()));
         if let Some(bias) = &self.bias {
             out.copy_from_slice(bias);
         } else {
@@ -8453,8 +8454,9 @@ impl Linear {
         }
         let weight_by_input = self.weight_values();
 
-        debug_assert_eq!(inputs.len(), rows * self.input);
-        debug_assert_eq!(outs.len(), rows * self.output);
+        assert_eq!(rows.checked_mul(self.input), Some(inputs.len()));
+        assert_eq!(rows.checked_mul(self.output), Some(outs.len()));
+        assert_eq!(self.input.checked_mul(self.output), Some(weight_by_input.len()));
         for out in outs.chunks_exact_mut(self.output) {
             if let Some(bias) = &self.bias {
                 out.copy_from_slice(bias);
@@ -8566,7 +8568,7 @@ impl Linear {
 
 #[inline(always)]
 fn add_scaled_in_place(out: &mut [f32], weights: &[f32], scale: f32) {
-    debug_assert_eq!(out.len(), weights.len());
+    assert_eq!(out.len(), weights.len());
     add_scaled_in_place_arch(out, weights, scale)
 }
 
@@ -8665,7 +8667,7 @@ unsafe fn linear_apply_row_neon(input: &[f32], weights: &[f32], out: &mut [f32])
     use std::arch::aarch64::*;
 
     let output = out.len();
-    debug_assert_eq!(weights.len(), input.len() * output);
+    assert_eq!(input.len().checked_mul(output), Some(weights.len()));
     let out_ptr = out.as_mut_ptr();
     let weight_ptr = weights.as_ptr();
     let mut tile = 0;
@@ -9103,7 +9105,7 @@ fn add_scaled_in_place_scalar(out: &mut [f32], weights: &[f32], scale: f32) {
 
 #[inline(always)]
 fn dot_product(left: &[f32], right: &[f32]) -> f32 {
-    debug_assert_eq!(left.len(), right.len());
+    assert_eq!(left.len(), right.len());
     dot_product_arch(left, right)
 }
 
@@ -9304,8 +9306,8 @@ impl Norm {
 
     #[cfg(any(target_os = "macos", target_arch = "aarch64", test))]
     fn apply_batch(&self, input: &[f32], rows: usize, out: &mut Vec<f32>) {
-        assert_eq!(input.len(), rows * self.dim);
-        out.resize(rows * self.dim, 0.0);
+        assert_eq!(rows.checked_mul(self.dim), Some(input.len()));
+        out.resize(input.len(), 0.0);
         // Accumulate independent rows together, keeping each row's reduction
         // order unchanged so SIMD does not change normalization results.
         const LANES: usize = 4;
@@ -9431,9 +9433,12 @@ fn single_timestep_into(
     #[cfg(test)]
     let warmup_profile_started = rwkv_warmup_profile_start();
 
-    debug_assert_eq!(state.len(), HEADS * HEAD_SIZE * HEAD_SIZE);
-    debug_assert_eq!(next_state.len(), HEADS * HEAD_SIZE * HEAD_SIZE);
-    debug_assert_eq!(out.len(), D_MODEL);
+    assert!([r, k, v, w, a, k_deformed]
+        .iter()
+        .all(|channels| channels.len() == D_MODEL));
+    assert_eq!(state.len(), HEADS * HEAD_SIZE * HEAD_SIZE);
+    assert_eq!(next_state.len(), HEADS * HEAD_SIZE * HEAD_SIZE);
+    assert_eq!(out.len(), D_MODEL);
 
     let [r, k, v, w, a, k_deformed] =
         [r, k, v, w, a, k_deformed].map(|channels| channels.as_chunks::<HEAD_SIZE>().0);

@@ -125,14 +125,18 @@ impl Context<'_> {
                 })
             })
             .collect();
-        ctx.target_col.rebuild_fsrs_states_for_cards(
+        if let Err(err) = ctx.target_col.rebuild_fsrs_states_for_cards(
             origins.keys().copied().collect(),
             |card, preset| {
                 let (deck, incomplete) = origins[&card.id];
                 self.data.fsrs_params_by_deck.get(&deck) != Some(&preset.params)
                     || (incomplete && preset.fsrs_version == crate::deckconfig::FsrsVersion::Seven)
             },
-        )?;
+        ) {
+            // These derived states can be repaired later. The imported cards,
+            // notes and review history are already valid on their own.
+            tracing::warn!(?err, "repairing imported FSRS memory states failed");
+        }
         Ok(())
     }
 }
