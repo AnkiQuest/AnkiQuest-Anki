@@ -123,6 +123,7 @@ fn latest_queries(rows: &[Row], limit: usize) -> Vec<ReviewInput> {
             current_elapsed_seconds: Some((review_id - row.0) / 1000),
             target_retentions: [Some(0.9); 4],
             enforce_grade_order: true,
+            show_millis: None,
         })
         .collect()
 }
@@ -180,6 +181,7 @@ fn rwkv_hybrid_precision_metrics() {
             current_elapsed_seconds: Some(row.10),
             target_retentions: [None; 4],
             enforce_grade_order: true,
+            show_millis: None,
         })
         .collect();
     let weights = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(MODEL_PATH);
@@ -322,6 +324,7 @@ fn rwkv_runtime_precision_case() {
                 current_elapsed_seconds: Some(row.10),
                 target_retentions: [None; 4],
                 enforce_grade_order: true,
+                show_millis: None,
             })
             .collect::<Vec<_>>();
         (rows, reviews)

@@ -40,8 +40,12 @@ use crate::collection::RwkvDueScoreSnapshot;
 use crate::collection::RwkvDueScoreSource;
 use crate::prelude::*;
 <<<<<<< HEAD
+<<<<<<< HEAD
 use crate::scheduler::fsrs::memory_state::fsrs_current_retrievability_for_state;
 =======
+=======
+use crate::scheduler::fsrs::current_card_retrievability;
+>>>>>>> beec175323b816afb9ecee6a05498d67a7943257
 use crate::scheduler::fsrs::legacy_fsrs_params;
 >>>>>>> 36c4f39d7a9880063656981b7d1f35dd23a38007
 use crate::scheduler::rwkv::rwkv_review_candidate_metadata;
@@ -79,8 +83,8 @@ pub(super) enum RwkvDueKind {
     InstantDue = 0,
     /// Due by RWKV-Curve.
     CurveDue = 1,
-    /// Scored, and its home preset uses RWKV-Instant.
-    InstantPreset = 2,
+    /// Deck ID whose review eligibility is determined by Instant.
+    InstantDeck = 2,
 }
 
 /// Which prepared RWKV scores a search may use for its due states.
@@ -456,9 +460,7 @@ impl Collection {
                         entry.insert(FSRS::new(legacy_fsrs_params(&preset.params))?)
                     }
                 };
-                let r = model
-                    .current_retrievability(state.into(), card.days_since_last_review(&timing));
-                require!(r.is_finite(), "invalid FSRS parameter values");
+                let r = current_card_retrievability(model, &card, state, &timing)?;
                 Some((r, state.stability))
             } else {
                 None
@@ -595,6 +597,7 @@ impl Collection {
             };
 
 <<<<<<< HEAD
+<<<<<<< HEAD
             if config.inner.rwkv_review_instant_order_enabled
                 && matches!(
 =======
@@ -602,6 +605,11 @@ impl Collection {
                 rows.push((card_id, RwkvDueKind::InstantPreset));
                 if matches!(
 >>>>>>> 36c4f39d7a9880063656981b7d1f35dd23a38007
+=======
+            if instant_due
+                && config.inner.rwkv_review_instant_order_enabled
+                && matches!(
+>>>>>>> beec175323b816afb9ecee6a05498d67a7943257
                     rwkv_review_score_eligibility(
                         score.retrievability,
                         metadata,
@@ -611,6 +619,7 @@ impl Collection {
                         score.target_retention,
                     ),
                     RwkvReviewScoreEligibility::Eligible
+<<<<<<< HEAD
 <<<<<<< HEAD
                 )
             {
@@ -622,6 +631,11 @@ impl Collection {
                 ) {
                     rows.push((card_id, RwkvDueKind::InstantDue));
                 }
+=======
+                )
+            {
+                rows.push((card_id, RwkvDueKind::InstantDue));
+>>>>>>> beec175323b816afb9ecee6a05498d67a7943257
             }
             if config.inner.rwkv_review_enabled && score.curve_due {
                 rows.push((card_id, RwkvDueKind::CurveDue));
@@ -632,6 +646,17 @@ impl Collection {
         let mut insert = self.storage.db.prepare_cached(&format!(
             "insert into {RWKV_DUE_TABLE}(cid, kind) values (?, ?)"
         ))?;
+        if instant_due {
+            for deck in decks.values() {
+                if deck
+                    .config_id()
+                    .and_then(|id| configs.get(&id))
+                    .is_some_and(|cfg| cfg.inner.rwkv_review_instant_order_enabled)
+                {
+                    insert.execute(rusqlite::params![deck.id, RwkvDueKind::InstantDeck as u8])?;
+                }
+            }
+        }
         for (card_id, kind) in &rows {
 <<<<<<< HEAD
             insert.execute(rusqlite::params![card_id.0, kind])?;
@@ -2524,15 +2549,15 @@ mod test {
             col.set_rwkv_stats_graph_score_entries(search.into(), scores.clone(), true)?;
         }
 
-        let due = sorted(vec![rwkv_due.id, unscored.id, learning.id, day_learning.id]);
+        let due = sorted(vec![rwkv_due.id, learning.id]);
         assert_eq!(sorted(col.search_cards("is:due", SortMode::NoOrder)?), due);
         assert_eq!(
             sorted(col.search_cards("is:fsrs:due", SortMode::NoOrder)?),
             sorted(vec![date_due.id, unscored.id, learning.id, day_learning.id])
         );
         assert_eq!(
-            col.search_cards("-is:due", SortMode::NoOrder)?,
-            vec![date_due.id]
+            sorted(col.search_cards("-is:due", SortMode::NoOrder)?),
+            sorted(vec![date_due.id, unscored.id, day_learning.id])
         );
         // Exact R candidates include cards that are due only by RWKV.
         assert_eq!(

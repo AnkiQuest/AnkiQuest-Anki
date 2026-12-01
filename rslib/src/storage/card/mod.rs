@@ -500,12 +500,17 @@ and (data not like '%"s_int":%' or data not like '%"s_fast":%')"#,
     pub(crate) fn for_each_intraday_card_in_active_decks<F>(
         &self,
         learn_cutoff: TimestampSecs,
+        instant: bool,
         mut func: F,
     ) -> Result<()>
     where
         F: FnMut(DueCard),
     {
-        let mut stmt = self.db.prepare_cached(include_str!("intraday_due.sql"))?;
+        let mut sql = include_str!("intraday_due.sql").to_owned();
+        if instant {
+            sql.push_str(&format!(" and not {MODEL_LEARNING_STEP}"));
+        }
+        let mut stmt = self.db.prepare_cached(&sql)?;
         let mut rows = stmt.query(params![learn_cutoff])?;
         while let Some(row) = rows.next()? {
             func(DueCard {
@@ -531,6 +536,7 @@ and (data not like '%"s_int":%' or data not like '%"s_fast":%')"#,
         order: ReviewCardOrder,
         kind: DueCardKind,
         fsrs: bool,
+        instant: bool,
         mut func: F,
     ) -> Result<()>
     where
@@ -543,6 +549,11 @@ and (data not like '%"s_int":%' or data not like '%"s_fast":%')"#,
                 due_day_or_review_step_sql("", "?2", "?3"),
             ),
             DueCardKind::Learning => (CardQueue::DayLearn, "due <= ?2".into()),
+        };
+        let predicate = if instant && matches!(kind, DueCardKind::Learning) {
+            format!("{predicate} and not {MODEL_LEARNING_STEP}")
+        } else {
+            predicate
         };
         let mut stmt = self.db.prepare_cached(&format!(
             "{} order by {}",
@@ -699,8 +710,9 @@ and (data not like '%"s_int":%' or data not like '%"s_fast":%')"#,
 
         let mut ids = String::new();
         ids_to_string(&mut ids, card_ids);
-        let sql =
-            include_str!("review_cards_in_active_decks_with_ids.sql").replace("CARD_IDS", &ids);
+        let sql = include_str!("review_cards_in_active_decks_with_ids.sql")
+            .replace("CARD_IDS", &ids)
+            .replace("MODEL_LEARNING_STEP", MODEL_LEARNING_STEP);
         let mut stmt = self.db.prepare(&sql)?;
         let mut rows = stmt.query(params![CardQueue::Review as i8])?;
         while let Some(row) = rows.next()? {
@@ -723,10 +735,14 @@ and (data not like '%"s_int":%' or data not like '%"s_fast":%')"#,
     ) -> Result<()>
     where
 <<<<<<< HEAD
+<<<<<<< HEAD
         F: FnMut(DueCard) -> Result<bool>,
 =======
         F: FnMut(DueCard, bool) -> Result<bool>,
 >>>>>>> 36c4f39d7a9880063656981b7d1f35dd23a38007
+=======
+        F: FnMut(DueCard) -> Result<bool>,
+>>>>>>> beec175323b816afb9ecee6a05498d67a7943257
     {
         let order_clause = review_order_sql(order, timing, fsrs);
         let mut stmt = self.db.prepare_cached(&format!(
@@ -740,20 +756,20 @@ and (data not like '%"s_int":%' or data not like '%"s_fast":%')"#,
             if !func(due_card_from_review_row(row, DueCardKind::Review)?)? {
 =======
             include_str!("review_cards_in_active_decks.sql")
-                .replace("DUE_PREDICATE", &due_day_or_review_step_sql("", "?2", "?3")),
+                .replace("MODEL_LEARNING_STEP", MODEL_LEARNING_STEP),
             order_clause
         ))?;
-        let mut rows = stmt.query(params![
-            CardQueue::Review as i8,
-            timing.days_elapsed,
-            timing.now
-        ])?;
+        let mut rows = stmt.query(params![CardQueue::Review as i8])?;
         while let Some(row) = rows.next()? {
+<<<<<<< HEAD
             if !func(
                 due_card_from_review_row(row, DueCardKind::Review)?,
                 row.get(8)?,
             )? {
 >>>>>>> 36c4f39d7a9880063656981b7d1f35dd23a38007
+=======
+            if !func(due_card_from_review_row(row, DueCardKind::Review)?)? {
+>>>>>>> beec175323b816afb9ecee6a05498d67a7943257
                 break;
             }
         }
@@ -1101,8 +1117,12 @@ and (data not like '%"s_int":%' or data not like '%"s_fast":%')"#,
         let searched_cards = self
             .db
             .prepare(&format!(
+<<<<<<< HEAD
                 "select count() from cards where did in {deck_ids_sql} and (queue in ({}){suspended_clause})",
 >>>>>>> 36c4f39d7a9880063656981b7d1f35dd23a38007
+=======
+                "select count() from cards where did in {deck_ids_sql} and (queue in ({}) or {MODEL_LEARNING_STEP}{suspended_clause})",
+>>>>>>> beec175323b816afb9ecee6a05498d67a7943257
                 if include_new_cards { "0, 2" } else { "2" }
             ))?
             .query_row([], |row| row.get(0))?;
@@ -1139,8 +1159,12 @@ and (data not like '%"s_int":%' or data not like '%"s_fast":%')"#,
 
         let mut sql = format!(
             "{} where did in {deck_ids_sql}
+<<<<<<< HEAD
              and ((queue = 2 and type in (1, 2, 3)){new_cards}{suspended_clause})",
 >>>>>>> 36c4f39d7a9880063656981b7d1f35dd23a38007
+=======
+             and ((queue = 2 and type in (1, 2, 3)) or {MODEL_LEARNING_STEP}{new_cards}{suspended_clause})",
+>>>>>>> beec175323b816afb9ecee6a05498d67a7943257
             include_str!("get_card.sql"),
         );
 
@@ -1552,7 +1576,15 @@ WHERE ease IS NOT NULL;",
 }
 
 <<<<<<< HEAD
+<<<<<<< HEAD
 =======
+=======
+// Older clients can leave a model-generated step in a learning queue.
+// Remaining preset steps distinguish these from explicitly configured steps.
+pub(crate) const MODEL_LEARNING_STEP: &str =
+    "(queue in (1, 3) and type in (1, 3) and odid = 0 and left % 1000 = 0)";
+
+>>>>>>> beec175323b816afb9ecee6a05498d67a7943257
 pub(crate) fn due_day_or_review_step_sql(prefix: &str, day: &str, now: &str) -> String {
     let step_due = review_step_due_at_sql(prefix);
     format!("coalesce(({step_due}) <= {now}, {prefix}due <= {day})")

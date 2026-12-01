@@ -1924,7 +1924,7 @@ pub(crate) mod test {
     }
 
     #[test]
-    fn rwkv_instant_failure_obeys_same_day_and_lapse_settings() -> Result<()> {
+    fn rwkv_instant_lapse_ignores_model_delays_and_preserves_leech_handling() -> Result<()> {
         for allow_same_day in [false, true] {
             let mut col = Collection::new();
             col.set_config_bool(BoolKey::Fsrs, true, false)?;
@@ -1981,7 +1981,13 @@ pub(crate) mod test {
                 DeckId(1),
                 std::collections::HashMap::from([(card_id, 0.1)]),
             )?;
+            assert_eq!(col.answer_again().card_id, card_id);
+            let card = col.storage.get_card(card_id)?.unwrap();
+            assert_eq!(card.queue, CardQueue::Review);
+            assert_eq!(card.lapses, 1);
+            assert_eq!(col.storage.get_revlog_entries_for_card(card_id)?.len(), 2);
             if allow_same_day {
+<<<<<<< HEAD
                 assert_eq!(col.answer_again().card_id, card_id);
 <<<<<<< HEAD
                 let card = col.storage.get_card(card_id)?.unwrap();
@@ -2014,7 +2020,22 @@ pub(crate) mod test {
 >>>>>>> 36c4f39d7a9880063656981b7d1f35dd23a38007
             } else {
                 assert!(col.get_next_card()?.is_none());
+=======
+                assert_eq!(card.ctype, CardType::Relearn);
+                assert!(card.review_step_secs.is_some());
+                assert_eq!(card.remaining_steps(), 0);
+>>>>>>> beec175323b816afb9ecee6a05498d67a7943257
             }
+            col.set_rwkv_review_queue_scores(
+                DeckId(1),
+                std::collections::HashMap::from([(card_id, 0.1)]),
+            )?;
+            assert_eq!(col.get_next_card()?.unwrap().card.id, card_id);
+            col.set_rwkv_review_queue_scores(
+                DeckId(1),
+                std::collections::HashMap::from([(card_id, 0.99)]),
+            )?;
+            assert!(col.get_next_card()?.is_none());
         }
         Ok(())
     }

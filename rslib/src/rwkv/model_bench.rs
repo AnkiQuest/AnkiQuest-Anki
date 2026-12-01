@@ -55,6 +55,7 @@ fn rwkv_model_quality_case() {
                 current_elapsed_seconds: Some(row.10),
                 target_retentions: [None; 4],
                 enforce_grade_order: true,
+                show_millis: None,
             })
             .collect();
         let instant = inference.warm_up_reviews(inputs, true).unwrap();

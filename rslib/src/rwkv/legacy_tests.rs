@@ -108,6 +108,7 @@ fn vector_input(row: &VectorRow) -> ReviewInput {
         current_elapsed_seconds: None,
         target_retentions: [None; 4],
         enforce_grade_order: true,
+        show_millis: None,
     }
 }
 
@@ -312,6 +313,7 @@ fn compact_input(row: &CompactVectorRow) -> ReviewInput {
         current_elapsed_seconds: None,
         target_retentions: [None; 4],
         enforce_grade_order: true,
+        show_millis: None,
     }
 }
 
@@ -623,6 +625,7 @@ fn rwkv_big_lowrank_state_end_to_end() {
                     current_elapsed_seconds: None,
                     target_retentions: [None; 4],
                     enforce_grade_order: true,
+                    show_millis: None,
                 };
                 let heads = model.review(&row.features, states.state_ref(&input));
                 values.push(serde_json::json!([
@@ -854,6 +857,7 @@ fn rwkv_negative_review_duration_keeps_state_finite() {
             current_elapsed_seconds: Some(-1),
             target_retentions: [None; 4],
             enforce_grade_order: true,
+            show_millis: None,
         };
         let features = FeatureState::default().features_for(&input);
         assert!(

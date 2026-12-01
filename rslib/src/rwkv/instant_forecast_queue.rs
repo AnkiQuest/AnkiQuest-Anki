@@ -56,8 +56,11 @@ pub(super) struct InstantReviewPolicy {
     /// new cards are selected before minimum reviews, which are returned
     /// separately.
     pub new_cards_ignore_minimum_reviews: bool,
+<<<<<<< HEAD
 >>>>>>> 36c4f39d7a9880063656981b7d1f35dd23a38007
     pub same_day_allowed: bool,
+=======
+>>>>>>> beec175323b816afb9ecee6a05498d67a7943257
     pub min_intervening: u32,
     pub min_elapsed_seconds: u32,
     pub order: ReviewCardOrder,
@@ -91,13 +94,15 @@ pub(super) fn instant_due(card: &InstantCandidate, policy: InstantReviewPolicy) 
     let metadata = RwkvReviewCandidateMetadata {
         target_retention: card.target,
         reviewed_today: card.reviewed_today,
-        same_day_review_allowed: policy.same_day_allowed,
         elapsed_secs_since_last_review: card.elapsed_seconds,
         current_deck_id: DeckId(card.deck_id),
         source_deck_id: DeckId(card.deck_id),
+<<<<<<< HEAD
         fsrs_due_today: false,
 <<<<<<< HEAD
 =======
+=======
+>>>>>>> beec175323b816afb9ecee6a05498d67a7943257
         review_step_due: card.review_step_due,
 >>>>>>> 36c4f39d7a9880063656981b7d1f35dd23a38007
     };
@@ -311,13 +316,15 @@ fn classify_reviews(
         let metadata = RwkvReviewCandidateMetadata {
             target_retention: card.target,
             reviewed_today: card.reviewed_today,
-            same_day_review_allowed: policy.same_day_allowed,
             elapsed_secs_since_last_review: card.elapsed_seconds,
             current_deck_id: DeckId(card.deck_id),
             source_deck_id: DeckId(card.deck_id),
+<<<<<<< HEAD
             fsrs_due_today: false,
 <<<<<<< HEAD
 =======
+=======
+>>>>>>> beec175323b816afb9ecee6a05498d67a7943257
             review_step_due: card.review_step_due,
 >>>>>>> 36c4f39d7a9880063656981b7d1f35dd23a38007
         };
@@ -604,8 +611,11 @@ mod tests {
 <<<<<<< HEAD
 =======
             new_cards_ignore_minimum_reviews: false,
+<<<<<<< HEAD
 >>>>>>> 36c4f39d7a9880063656981b7d1f35dd23a38007
             same_day_allowed: false,
+=======
+>>>>>>> beec175323b816afb9ecee6a05498d67a7943257
             min_intervening: 5,
             min_elapsed_seconds: 30,
             order: ReviewCardOrder::RetrievabilityAscending,
@@ -710,7 +720,7 @@ mod tests {
     }
 
     #[test]
-    fn minimum_does_not_bypass_spacing_or_same_day_rules() {
+    fn minimum_respects_spacing_and_allows_same_day_reviews() {
         let decks = [deck(1, "Parent", 1)];
         let configs = HashMap::from([(DeckConfigId(1), config(1, 2, 20))]);
         let mut recent = card(2, 1, 0.91);
@@ -720,7 +730,7 @@ mod tests {
         let cards = [card(1, 1, 0.7), recent, repeated, card(4, 1, 0.95)];
         assert_eq!(
             instant_review_candidates(&cards, &decks, &configs, 0, true, policy()).unwrap(),
-            vec![0, 3]
+            vec![0, 2]
         );
     }
 
@@ -733,8 +743,7 @@ mod tests {
         let configs = HashMap::from([(DeckConfigId(1), cfg)]);
         let mut repeated = card(2, 1, 0.7);
         repeated.reviewed_today = true;
-        let mut policy = policy();
-        policy.same_day_allowed = true;
+        let policy = policy();
         assert_eq!(
             instant_review_candidates(
                 &[card(1, 1, 0.5), repeated],

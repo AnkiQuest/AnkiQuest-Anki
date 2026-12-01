@@ -470,6 +470,7 @@ fn replay_inputs(response: &RwkvHistoricalReviewInputsResponse) -> Vec<ReviewInp
             current_elapsed_seconds: Some(row.elapsed_seconds),
             target_retentions: [None; 4],
             enforce_grade_order: true,
+            show_millis: None,
         })
         .collect()
 }
@@ -756,6 +757,7 @@ fn score_inputs(
                 current_elapsed_seconds: Some((now - row.review_id / 1000).max(0)),
                 target_retentions: [Some(0.9); 4],
                 enforce_grade_order: true,
+                show_millis: None,
             }
         })
         .collect()

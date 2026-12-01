@@ -124,9 +124,17 @@ struct InstantCard {
     last_kind_and_grade: Option<(i64, i64)>,
 }
 
+fn preset_steps(state: CardState) -> Option<u32> {
+    match state {
+        CardState::Normal(NormalState::Learning(step)) => Some(step.remaining_steps),
+        CardState::Normal(NormalState::Relearning(step)) => Some(step.learning.remaining_steps),
+        _ => None,
+    }
+}
+
 impl InstantCard {
     fn new(
-        input: RwkvInstantForecastCard,
+        mut input: RwkvInstantForecastCard,
         now_millis: u32,
         models: &mut HashMap<Vec<u32>, Arc<FSRS>>,
     ) -> io::Result<(Self, bool)> {
@@ -222,6 +230,9 @@ impl InstantCard {
                 .map(|days| -days)
                 .or_else(|| last_millis.map(|last| last.div_euclid(DAY_MILLIS)))
         };
+        if input.instant_enabled && matches!(input.queue, 1 | 3) && preset_steps(state) == Some(0) {
+            input.queue = 2;
+        }
         Ok((
             Self {
                 last_day,
@@ -272,11 +283,17 @@ impl InstantCard {
             ease_factor: self.input.input.ease_factor.unwrap_or(0),
             reviewed_today,
 <<<<<<< HEAD
+<<<<<<< HEAD
 =======
             review_step_due: self
                 .has_timed_review_step()
                 .then_some(self.learning_due_millis <= millis),
 >>>>>>> 36c4f39d7a9880063656981b7d1f35dd23a38007
+=======
+            review_step_due: (self.has_timed_review_step()
+                && (!self.input.instant_enabled || preset_steps(self.state) != Some(0)))
+            .then_some(self.learning_due_millis <= millis),
+>>>>>>> beec175323b816afb9ecee6a05498d67a7943257
             elapsed_seconds: self
                 .last_millis
                 .map(|last| ((millis - last).max(0) / 1000).min(i64::from(u32::MAX)) as u32),
@@ -441,6 +458,7 @@ impl InstantCard {
         };
         let secs_to_rollover = ((DAY_MILLIS - millis.rem_euclid(DAY_MILLIS)) / 1000) as u32;
 <<<<<<< HEAD
+<<<<<<< HEAD
         let interval = next.interval_kind().maybe_as_days(secs_to_rollover);
         self.input.queue = match next {
             CardState::Normal(NormalState::Review(_)) => 2,
@@ -450,6 +468,11 @@ impl InstantCard {
                 next,
                 CardState::Normal(NormalState::Learning(_) | NormalState::Relearning(_))
             );
+=======
+        let timed_review_step = preset_steps(next).is_some_and(|remaining| {
+            context.uses_review_queue_for_steps() || (self.input.instant_enabled && remaining == 0)
+        });
+>>>>>>> beec175323b816afb9ecee6a05498d67a7943257
         let interval = if timed_review_step {
             next.interval_kind()
         } else {
@@ -1023,8 +1046,11 @@ impl RwkvInference {
 <<<<<<< HEAD
 =======
                     new_cards_ignore_minimum_reviews,
+<<<<<<< HEAD
 >>>>>>> 36c4f39d7a9880063656981b7d1f35dd23a38007
                     same_day_allowed: config.same_day_allowed,
+=======
+>>>>>>> beec175323b816afb9ecee6a05498d67a7943257
                     min_intervening: config.min_intervening_reviews,
                     min_elapsed_seconds: config.min_elapsed_secs,
                     order: config.review_order,
@@ -1698,6 +1724,7 @@ mod tests {
                     current_elapsed_seconds: (card_type != 0).then_some(864_000),
                     target_retentions: [Some(0.9); 4],
                     enforce_grade_order: true,
+                    show_millis: None,
                 },
                 interval_days: Some(10),
                 ease_factor: Some(2500),
