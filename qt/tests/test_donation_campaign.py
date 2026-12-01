@@ -866,6 +866,49 @@ def test_export_matches_deck_and_type_review_preview(tmp_path, monkeypatch, scop
         copy.close()
 
 
+def test_selected_fields_and_layouts_exclude_private_editor_and_addon_data(tmp_path):
+    from anki._backend import RustBackend
+    from aqt.donation_sharing import current_choices, export_campaign
+
+    col = Collection(str(tmp_path / "source.anki2"))
+    package = str(tmp_path / "campaign.colpkg")
+    try:
+        model = col.models.by_name("Basic")
+        model["flds"][0]["addonPayload"] = "private-field-extension"
+        model["flds"][0]["font"] = "private-editor-font"
+        model["tmpls"][0]["addonPayload"] = "private-template-extension"
+        model["tmpls"][0]["bfont"] = "private-browser-font"
+        col.models.update_dict(model)
+        stored = col.models.by_name("Basic")
+        assert stored["flds"][0]["addonPayload"] == "private-field-extension"
+        assert stored["flds"][0]["font"] == "private-editor-font"
+        assert stored["tmpls"][0]["addonPayload"] == "private-template-extension"
+        assert stored["tmpls"][0]["bfont"] == "private-browser-font"
+        note = col.new_note(stored)
+        note.fields = ["synthetic chosen front", "synthetic chosen back"]
+        col.add_note(note, 1)
+        export_campaign(col, package, current_choices([stored], None), [1], "sample")
+    finally:
+        col.close()
+
+    destination = tmp_path / "export.anki2"
+    RustBackend().import_collection_package(
+        backup_path=package,
+        col_path=str(destination),
+        media_folder=str(tmp_path / "media"),
+        media_db=str(tmp_path / "media.db"),
+    )
+    data = destination.read_bytes()
+    assert b"synthetic chosen front" in data
+    for private in (
+        b"private-field-extension",
+        b"private-template-extension",
+        b"private-editor-font",
+        b"private-browser-font",
+    ):
+        assert private not in data, private
+
+
 def test_invitation_shows_the_current_sharing_state(tmp_path, monkeypatch):
     from aqt.donation_sharing import SHARING, current_choices
     from aqt.qt import QPushButton

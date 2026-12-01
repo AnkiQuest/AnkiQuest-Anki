@@ -288,11 +288,12 @@ impl Collection {
                 .iter()
                 .map(|f| choice.fields.contains(&sharing_key(f.config.id, &f.name)))
                 .collect();
-            for (field, shared) in nt.fields.iter_mut().zip(&fields) {
+            for field in &mut nt.fields {
+                // Only the field text is selected. Editor preferences and
+                // arbitrary extension data belong to the source collection.
                 field.config.description.clear();
-                if !shared {
-                    field.config.other.clear();
-                }
+                field.config.font_name.clear();
+                field.config.other.clear();
             }
             fields_by_type.insert(nt.id, (nt.config.sort_field_idx as usize, fields));
             let mut has_template = false;
@@ -302,6 +303,8 @@ impl Collection {
                     .contains(&sharing_key(template.config.id, &template.name))
                 {
                     has_template = true;
+                    template.config.other.clear();
+                    template.config.browser_font_name.clear();
                 } else {
                     template.config = Default::default();
                 }
