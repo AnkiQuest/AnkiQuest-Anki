@@ -31,9 +31,16 @@ fn main() -> Result<()> {
     // they are ignored (rwkv_models) or not compiled (rwkv_vectors).
     println!("cargo::rustc-check-cfg=cfg(rwkv_models)");
     println!("cargo::rustc-check-cfg=cfg(rwkv_vectors)");
+    println!("cargo::rustc-check-cfg=cfg(rwkv_session_vectors)");
     println!("cargo::rustc-check-cfg=cfg(rwkv_codec_vectors)");
     println!("cargo:rerun-if-changed={RWKV_MODEL_DIR}");
     println!("cargo:rerun-if-changed={RWKV_VECTOR_DIR}");
+    if Path::new(RWKV_VECTOR_DIR)
+        .join("session-inputs-vectors.json.gz")
+        .is_file()
+    {
+        println!("cargo:rustc-cfg=rwkv_session_vectors");
+    }
     // The model-dependent comparisons span these releases and both engine sizes.
     let models = [
         "sm101", "sm106", "sm113", "sm115", "sm118", "sm130io", "sm130th", "sm36", "sm40v2",

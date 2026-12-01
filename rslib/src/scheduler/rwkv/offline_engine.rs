@@ -462,6 +462,7 @@ mod tests {
                     current_elapsed_seconds: Some(index / 7 * 86_400),
                     target_retentions: [Some(0.9); 4],
                     enforce_grade_order: true,
+                    show_millis: None,
                 })
                 .collect();
             let mut query = reviews[0].clone();
@@ -508,6 +509,7 @@ mod tests {
                 current_elapsed_seconds: Some(index / 7 * 86_400),
                 target_retentions: [Some(0.9); 4],
                 enforce_grade_order: true,
+                show_millis: None,
             })
             .collect();
         let mut query = reviews[3].clone();
