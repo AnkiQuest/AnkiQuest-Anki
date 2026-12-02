@@ -23,8 +23,7 @@ use std::fmt;
 use std::hash::Hasher;
 use std::path::Path;
 use std::path::PathBuf;
-use std::sync::atomic::AtomicU64;
-use std::sync::atomic::Ordering;
+use std::sync::Arc;
 use std::sync::LazyLock;
 use std::sync::Mutex;
 use std::thread::JoinHandle;
@@ -148,7 +147,10 @@ impl From<OfflineModel> for SelectedOfflineModel {
 
 struct ModelRegistration {
     model: SelectedOfflineModel,
-    failure: BuildFailure,
+    state: BuildState,
+    /// A normal retry does not repeat calibration. Keep its failure until
+    /// the client prepares the model again.
+    calibration_error: Option<String>,
 }
 
 // A reopened collection can reuse its registration after sync. A second
@@ -156,41 +158,53 @@ struct ModelRegistration {
 static REGISTERED_MODELS: LazyLock<Mutex<HashMap<PathBuf, ModelRegistration>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
 
-/// Why the background build failed (empty: it did not), and whether it was
-/// already retried. A failed build is retried once on its own; after that no
-/// build starts by itself (no loop draining memory and battery on every queue
-/// build) until `register_model` clears this.
-#[derive(Default)]
-struct BuildFailure {
-    error: String,
-    retried: bool,
-    /// Why a calibration build failed; kept when a later build succeeds (the
-    /// retry is a normal one), so the Compare page is not started again in a
-    /// loop. Only `register_model` clears it.
-    calibration_error: String,
+#[derive(Debug, PartialEq, Eq)]
+enum BuildState {
+    Building,
+    Retrying,
+    Ready,
+    Failed(String),
 }
 
-impl BuildFailure {
-    /// Records a failed build; true if it should be retried now.
-    fn failed(&mut self, error: String, calibration: bool) -> bool {
-        if calibration {
-            self.calibration_error = error.clone();
-        }
-        if self.retried {
-            self.error = error;
-            false
-        } else {
-            self.retried = true;
-            true
+impl BuildState {
+    /// Undo or reopening can discard a ready runtime. A pending retry or
+    /// terminal failure keeps its budget across polls.
+    fn needs_runtime(&mut self) {
+        if *self == Self::Ready {
+            *self = Self::Building;
         }
     }
 
-    /// A build succeeded: retries start over, a calibration failure stays.
-    fn succeeded(&mut self) {
-        *self = BuildFailure {
-            calibration_error: std::mem::take(&mut self.calibration_error),
-            ..Default::default()
-        };
+    fn status(&self) -> (ModelState, String) {
+        match self {
+            Self::Building | Self::Retrying => (ModelState::Building, String::new()),
+            Self::Ready => (ModelState::Ready, String::new()),
+            Self::Failed(error) => (ModelState::Failed, error.clone()),
+        }
+    }
+}
+
+impl ModelRegistration {
+    fn ready(&mut self) {
+        self.state = BuildState::Ready;
+    }
+
+    /// A failed build is retried once, then waits for an explicit prepare.
+    fn failed(&mut self, error: String, calibration: bool) -> bool {
+        if calibration {
+            self.calibration_error = Some(error.clone());
+        }
+        match self.state {
+            BuildState::Building | BuildState::Ready => {
+                self.state = BuildState::Retrying;
+                true
+            }
+            BuildState::Retrying => {
+                self.state = BuildState::Failed(error);
+                false
+            }
+            BuildState::Failed(_) => false,
+        }
     }
 }
 
@@ -200,12 +214,13 @@ fn error_detail(err: &AnkiError) -> String {
 }
 
 impl Collection {
-    fn register_model(&self, model: SelectedOfflineModel) {
+    fn register_model(&self, model: SelectedOfflineModel, state: BuildState) {
         REGISTERED_MODELS.lock().unwrap().insert(
             self.col_path.clone(),
             ModelRegistration {
                 model,
-                failure: BuildFailure::default(),
+                state,
+                calibration_error: None,
             },
         );
     }
@@ -220,39 +235,39 @@ impl Collection {
 
     fn build_status(&self) -> (ModelState, String) {
         if self.state.rwkv_offline.is_some() {
-            return (ModelState::Ready, String::new());
+            return BuildState::Ready.status();
         }
-        let models = REGISTERED_MODELS.lock().unwrap();
-        let Some(model) = models.get(&self.col_path) else {
+        let mut models = REGISTERED_MODELS.lock().unwrap();
+        let Some(model) = models.get_mut(&self.col_path) else {
             return (ModelState::NoModel, String::new());
         };
-        if model.failure.error.is_empty() {
-            (ModelState::Building, String::new())
-        } else {
-            (ModelState::Failed, model.failure.error.clone())
-        }
+        model.state.needs_runtime();
+        model.state.status()
     }
 
-    fn calibration_error(&self) -> String {
+    fn calibration_error(&self) -> Option<String> {
         REGISTERED_MODELS
             .lock()
             .unwrap()
             .get(&self.col_path)
-            .map(|r| r.failure.calibration_error.clone())
-            .unwrap_or_default()
+            .and_then(|r| r.calibration_error.clone())
     }
 }
 
-/// The replay under way (reviews done, of total; total 0: none), for the
-/// app's progress bar through the status call.
-static REPLAY_DONE: AtomicU64 = AtomicU64::new(0);
-static REPLAY_TOTAL: AtomicU64 = AtomicU64::new(0);
+#[derive(Clone, Copy, Default)]
+struct ReplayProgress {
+    done: u64,
+    total: u64,
+}
 
-/// The runtime being built off the collection lock, and the collection path
-/// it is for (see `rwkv_offline_start_build`).
-#[allow(clippy::type_complexity)]
-static BUILDING: Mutex<Option<(PathBuf, bool, JoinHandle<Result<Box<RwkvOfflineRuntime>>>)>> =
-    Mutex::new(None);
+struct OfflineBuild {
+    collection: PathBuf,
+    calibration: bool,
+    progress: Arc<Mutex<ReplayProgress>>,
+    handle: JoinHandle<Result<Box<RwkvOfflineRuntime>>>,
+}
+
+static BUILDING: Mutex<Option<OfflineBuild>> = Mutex::new(None);
 
 /// Reviews to replay to bring a model state in line with the revlog.
 struct HistoryPlan {
@@ -513,7 +528,12 @@ impl RwkvOfflineRuntime {
 
     /// Replays what `plan` says (the CPU part of a history sync; it needs no
     /// collection). Returns the number of reviews replayed.
-    fn apply_history_plan(&mut self, plan: HistoryPlan, state_path: &Path) -> Result<u64> {
+    fn apply_history_plan(
+        &mut self,
+        plan: HistoryPlan,
+        state_path: &Path,
+        mut report: impl FnMut(ReplayProgress),
+    ) -> Result<u64> {
         let replayed = plan.reviews.iter().map(Vec::len).sum::<usize>() as u64;
         if plan.reset {
             self.reset()?;
@@ -541,8 +561,11 @@ impl RwkvOfflineRuntime {
         };
         // The identity is cleared first so a failed replay forces a rebuild.
         self.identity = None;
-        REPLAY_DONE.store(0, Ordering::Relaxed);
-        REPLAY_TOTAL.store(replayed, Ordering::Relaxed);
+        let mut progress = ReplayProgress {
+            done: 0,
+            total: replayed,
+        };
+        report(progress);
         let result = (|| {
             for chunk in plan.reviews {
                 let len = chunk.len() as u64;
@@ -562,7 +585,8 @@ impl RwkvOfflineRuntime {
                     }
                 }
                 position += len;
-                REPLAY_DONE.fetch_add(len, Ordering::Relaxed);
+                progress.done += len;
+                report(progress);
                 // after every full chunk, not only at the end: on a Pixel 8a
                 // the freed states held grew the heap 0.9 GB over the last
                 // quarter of a 3.7M-review replay
@@ -572,7 +596,7 @@ impl RwkvOfflineRuntime {
             }
             Ok::<_, AnkiError>(())
         })();
-        REPLAY_TOTAL.store(0, Ordering::Relaxed);
+        report(ReplayProgress::default());
         result?;
         // looked up by review id; answers after this one come in order
         if let Some(calibration) = self.calibration.as_mut().filter(|_| plan.reset) {
@@ -901,7 +925,7 @@ impl Collection {
                 // Built on its own thread; `reviews_replayed` is then what it
                 // is replaying, and the next queue build or deck count
                 // installs it once done.
-                self.register_model(model.clone());
+                self.register_model(model.clone(), BuildState::Building);
                 let reviews_replayed = self.rwkv_offline_start_build(model, None)?;
                 return Ok(RwkvPrepareOfflineResponse { reviews_replayed });
             }
@@ -912,7 +936,7 @@ impl Collection {
         if reviews_replayed > 0 {
             self.invalidate_rwkv_review_queue();
         }
-        self.register_model(runtime.model.clone());
+        self.register_model(runtime.model.clone(), BuildState::Ready);
         self.state.rwkv_offline = Some(runtime);
         Ok(RwkvPrepareOfflineResponse { reviews_replayed })
     }
@@ -932,7 +956,7 @@ impl Collection {
             let mut building = BUILDING.lock().unwrap();
             if building
                 .as_ref()
-                .is_some_and(|(path, ..)| *path == self.col_path)
+                .is_some_and(|build| build.collection == self.col_path)
             {
                 // dropping the handle detaches the thread; its runtime is
                 // dropped when it finishes
@@ -942,8 +966,6 @@ impl Collection {
         if self.state.rwkv_offline.take().is_some() {
             release_freed_memory();
         }
-        REPLAY_DONE.store(0, Ordering::Relaxed);
-        REPLAY_TOTAL.store(0, Ordering::Relaxed);
 
         // what the runtime installed, and the per-card caches beside it
         self.invalidate_rwkv_offline_targets();
@@ -1033,15 +1055,16 @@ impl Collection {
             build_error,
             ..Default::default()
         };
-        if state == ModelState::Building
-            && BUILDING
+        if state == ModelState::Building {
+            let replay = BUILDING
                 .lock()
                 .unwrap()
                 .as_ref()
-                .is_some_and(|(path, ..)| path == &self.col_path)
-        {
-            progress.replay_done = REPLAY_DONE.load(Ordering::Relaxed);
-            progress.replay_total = REPLAY_TOTAL.load(Ordering::Relaxed);
+                .filter(|build| build.collection == self.col_path)
+                .map(|build| *build.progress.lock().unwrap())
+                .unwrap_or_default();
+            progress.replay_done = replay.done;
+            progress.replay_total = replay.total;
         }
         progress
     }
@@ -1066,16 +1089,13 @@ impl Collection {
             self.state.rwkv_offline = self.rwkv_offline_take_built();
         }
         let Some(mut runtime) = self.state.rwkv_offline.take() else {
-            out.replay_done = REPLAY_DONE.load(Ordering::Relaxed);
-            out.replay_total = REPLAY_TOTAL.load(Ordering::Relaxed);
+            let progress = self.offline_build_progress();
+            out.replay_done = progress.replay_done;
+            out.replay_total = progress.replay_total;
             let calibration_error = self.calibration_error();
-            let (state, error) = self.build_status();
-            out.computing = state == ModelState::Building && calibration_error.is_empty();
-            out.build_error = if calibration_error.is_empty() {
-                error
-            } else {
-                calibration_error
-            };
+            out.computing =
+                progress.model_state() == ModelState::Building && calibration_error.is_none();
+            out.build_error = calibration_error.unwrap_or(progress.build_error);
             return Ok(out);
         };
         if runtime
@@ -1083,9 +1103,10 @@ impl Collection {
             .as_ref()
             .is_none_or(|calibration| all && !calibration.all)
         {
-            out.build_error = self.calibration_error();
-            if check_only || !out.build_error.is_empty() {
+            let error = self.calibration_error();
+            if check_only || error.is_some() {
                 // (a failed calibration build is not started again)
+                out.build_error = error.unwrap_or_default();
                 self.state.rwkv_offline = Some(runtime);
                 return Ok(out);
             }
@@ -1847,7 +1868,7 @@ impl Collection {
                 self.rwkv_offline_start_build(runtime.model.clone(), None)?;
                 invalid_input!("RWKV history changed; rebuilding in the background")
             }
-            Some(plan) => runtime.apply_history_plan(plan, &self.rwkv_offline_state_path()),
+            Some(plan) => runtime.apply_history_plan(plan, &self.rwkv_offline_state_path(), |_| {}),
             None => {
                 runtime.checked_at_mod = Some(collection_mod);
                 runtime.checked_stamp = stamp;
@@ -1980,6 +2001,7 @@ impl Collection {
                     .map(|stamp| stamp.appended(review.review_id)),
             },
             &self.rwkv_offline_state_path(),
+            |_| {},
         )?;
         Ok(true)
     }
@@ -2014,7 +2036,7 @@ impl Collection {
         let mut building = BUILDING.lock().unwrap();
         if building
             .as_ref()
-            .is_some_and(|(path, ..)| *path == self.col_path)
+            .is_some_and(|build| build.collection == self.col_path)
         {
             return Ok(0);
         }
@@ -2048,6 +2070,8 @@ impl Collection {
         // file is a valid prefix; the walk on the thread decides
         let replaying = (history.rows.len() as u64)
             .saturating_sub(planned_for.as_ref().map_or(0, |id| id.review_count));
+        let progress = Arc::<Mutex<ReplayProgress>>::default();
+        let worker_progress = Arc::clone(&progress);
         let handle = std::thread::spawn(move || -> Result<Box<RwkvOfflineRuntime>> {
             let started = Instant::now();
             let plan = history_plan(history, collection_mod, stamp)?;
@@ -2066,7 +2090,9 @@ impl Collection {
             if runtime.identity == planned_for {
                 match plan {
                     Some(plan) => {
-                        runtime.apply_history_plan(plan, &state_path)?;
+                        runtime.apply_history_plan(plan, &state_path, |update| {
+                            *worker_progress.lock().unwrap() = update;
+                        })?;
                     }
                     None => {
                         runtime.checked_at_mod = Some(collection_mod);
@@ -2083,7 +2109,12 @@ impl Collection {
         });
         // ponytail: a build for another collection is dropped, not stopped: it
         // runs on (memory) until done; join it first if profiles get switched a lot.
-        *building = Some((self.col_path.clone(), calibrate.is_some(), handle));
+        *building = Some(OfflineBuild {
+            collection: self.col_path.clone(),
+            calibration: calibrate.is_some(),
+            progress,
+            handle,
+        });
         Ok(replaying)
     }
 
@@ -2092,19 +2123,14 @@ impl Collection {
         let mut building = BUILDING.lock().unwrap();
         if !building
             .as_ref()
-            .is_some_and(|(path, _, handle)| *path == self.col_path && handle.is_finished())
+            .is_some_and(|build| build.collection == self.col_path && build.handle.is_finished())
         {
             return None;
         }
-        let (_, calibration, handle) = building.take()?;
+        let build = building.take()?;
         drop(building);
-        match handle.join() {
+        match build.handle.join() {
             Ok(Ok(runtime)) => {
-                if let Some(registration) =
-                    REGISTERED_MODELS.lock().unwrap().get_mut(&self.col_path)
-                {
-                    registration.failure.succeeded();
-                }
                 // The precision was changed while it was built: build again.
                 // ponytail: the old build runs to its end first; cancel it if
                 // changes during long replays matter
@@ -2118,20 +2144,25 @@ impl Collection {
                     }
                     return None;
                 }
+                if let Some(registration) =
+                    REGISTERED_MODELS.lock().unwrap().get_mut(&self.col_path)
+                {
+                    registration.ready();
+                }
                 // queues built meanwhile have the standard order
                 self.invalidate_rwkv_review_queue();
                 Some(runtime)
             }
             Ok(Err(err)) => {
                 tracing::warn!(?err, "RWKV offline build failed");
-                self.rwkv_offline_build_failed(error_detail(&err), calibration);
+                self.rwkv_offline_build_failed(error_detail(&err), build.calibration);
                 None
             }
             Err(_) => {
                 tracing::warn!("RWKV offline build panicked");
                 self.rwkv_offline_build_failed(
                     "the build crashed (low memory?)".into(),
-                    calibration,
+                    build.calibration,
                 );
                 None
             }
@@ -2146,7 +2177,7 @@ impl Collection {
             .lock()
             .unwrap()
             .get_mut(&self.col_path)
-            .is_some_and(|registration| registration.failure.failed(error, calibration));
+            .is_some_and(|registration| registration.failed(error, calibration));
         if retry {
             self.rwkv_offline_ensure_build();
         }
@@ -2806,31 +2837,5 @@ mod test {
         )?;
         assert_eq!(col.rwkv_offline_replay_stamp()?, None);
         Ok(())
-    }
-}
-
-#[cfg(test)]
-mod build_failure_tests {
-    use super::*;
-
-    #[test]
-    fn retried_once_then_failed_until_registered_again() {
-        let mut state = BuildFailure::default();
-        // first failure: retry, no error shown yet
-        assert!(state.failed("a".into(), true));
-        assert_eq!(state.calibration_error, "a");
-        state.succeeded();
-        assert_eq!(state.calibration_error, "a");
-        assert!(!state.retried);
-        assert!(state.failed("a".into(), false));
-        assert!(state.error.is_empty());
-        // second failure: no retry, the error is kept
-        assert!(!state.failed("b".into(), false));
-        assert_eq!(state.error, "b");
-        // Registering a model starts a fresh retry budget.
-        state = BuildFailure::default();
-        assert!(state.error.is_empty());
-        assert!(state.calibration_error.is_empty());
-        assert!(state.failed("c".into(), false));
     }
 }

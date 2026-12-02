@@ -4,6 +4,7 @@
 use std::sync::Mutex;
 
 use super::*;
+use crate::collection::CollectionBuilder;
 use crate::services::SchedulerService;
 use crate::tests::open_fs_test_collection;
 use crate::tests::CardAdder;
@@ -19,6 +20,7 @@ fn register_model(col: &Collection) {
             precision: StatePrecision::Int8,
         }
         .into(),
+        BuildState::Building,
     );
 }
 
@@ -27,7 +29,91 @@ fn building_for(col: &Collection) -> bool {
         .lock()
         .unwrap()
         .as_ref()
-        .is_some_and(|(path, _, _)| *path == col.col_path)
+        .is_some_and(|build| build.collection == col.col_path)
+}
+
+/// Hold a replay open so both profiles can poll before it finishes.
+fn paused_replay(col: &Collection) -> std::sync::mpsc::Sender<()> {
+    let (release, wait) = std::sync::mpsc::channel();
+    let handle = std::thread::spawn(move || -> Result<Box<RwkvOfflineRuntime>> {
+        let _ = wait.recv();
+        invalid_input!("simulated replay stopped")
+    });
+    *BUILDING.lock().unwrap() = Some(OfflineBuild {
+        collection: col.col_path.clone(),
+        calibration: true,
+        progress: Arc::new(Mutex::new(ReplayProgress { done: 7, total: 13 })),
+        handle,
+    });
+    release
+}
+
+#[test]
+fn replay_progress_is_visible_only_to_the_collection_being_built() -> Result<()> {
+    let _serial = SERIAL.lock().unwrap_or_else(|err| err.into_inner());
+    let (mut owner, _dir1) = open_fs_test_collection("rwkv-progress-owner");
+    let (mut other, _dir2) = open_fs_test_collection("rwkv-progress-other");
+    register_model(&owner);
+    register_model(&other);
+    let release = paused_replay(&owner);
+
+    let owner_status = owner.offline_build_progress();
+    let owner_calibration = owner.rwkv_offline_calibration(vec![], false, true)?;
+    let other_status = other.offline_build_progress();
+    let other_calibration = other.rwkv_offline_calibration(vec![], false, true)?;
+    other.rwkv_unload_offline();
+    let after_unload = owner.rwkv_offline_calibration(vec![], false, true)?;
+    owner.rwkv_unload_offline();
+    release.send(()).unwrap();
+
+    assert_eq!(
+        (owner_status.replay_done, owner_status.replay_total),
+        (7, 13)
+    );
+    assert_eq!(
+        (
+            owner_calibration.replay_done,
+            owner_calibration.replay_total
+        ),
+        (7, 13)
+    );
+    assert_eq!(
+        (other_status.replay_done, other_status.replay_total),
+        (0, 0)
+    );
+    assert_eq!(
+        (
+            other_calibration.replay_done,
+            other_calibration.replay_total
+        ),
+        (0, 0)
+    );
+    assert_eq!(
+        (after_unload.replay_done, after_unload.replay_total),
+        (7, 13)
+    );
+    Ok(())
+}
+
+#[test]
+fn a_detached_replay_cannot_overwrite_its_replacement() -> Result<()> {
+    let _serial = SERIAL.lock().unwrap_or_else(|err| err.into_inner());
+    let (mut col, _dir) = open_fs_test_collection("rwkv-detached-progress");
+    register_model(&col);
+    let release_old = paused_replay(&col);
+    let old_progress = Arc::clone(&BUILDING.lock().unwrap().as_ref().unwrap().progress);
+    col.rwkv_unload_offline();
+
+    register_model(&col);
+    let release_new = paused_replay(&col);
+    // The old worker finishes its last chunk after the replacement starts.
+    *old_progress.lock().unwrap() = ReplayProgress::default();
+    let calibration = col.rwkv_offline_calibration(vec![], false, true)?;
+    col.rwkv_unload_offline();
+    release_old.send(()).unwrap();
+    release_new.send(()).unwrap();
+    assert_eq!((calibration.replay_done, calibration.replay_total), (7, 13));
+    Ok(())
 }
 
 #[test]
@@ -60,15 +146,13 @@ fn unload_detaches_a_build_under_way() -> Result<()> {
     let _serial = SERIAL.lock().unwrap_or_else(|err| err.into_inner());
     let (mut col, _dir) = open_fs_test_collection("rwkv-unload-build");
     register_model(&col);
-    let handle = std::thread::spawn(|| -> Result<Box<RwkvOfflineRuntime>> {
-        invalid_input!("never installed")
-    });
-    *BUILDING.lock().unwrap() = Some((col.col_path.clone(), false, handle));
+    let release = paused_replay(&col);
 
     SchedulerService::rwkv_unload_offline(&mut col)?;
 
     assert!(!building_for(&col));
     assert!(col.rwkv_offline_take_built().is_none());
+    release.send(()).unwrap();
     Ok(())
 }
 
@@ -113,20 +197,21 @@ fn a_failed_build_belongs_to_its_collection() -> Result<()> {
     assert_eq!(other.model_state(), State::NoModel);
     let failed = first.rwkv_offline_forecast(Default::default())?;
     assert_eq!(failed.model_state(), State::Failed);
+    assert_eq!(failed.build_error, "model failed");
     first.rwkv_unload_offline();
     second.rwkv_unload_offline();
     Ok(())
 }
 
 #[test]
-fn forecast_polls_again_when_scoring_discards_the_runtime() -> Result<()> {
+fn finish_forecast_discards_partial_rows_and_requests_another_poll() -> Result<()> {
     use anki_proto::scheduler::rwkv_offline_model::State;
 
     let _serial = SERIAL.lock().unwrap_or_else(|err| err.into_inner());
     let (mut col, _dir) = open_fs_test_collection("rwkv-forecast-rebuild");
     register_model(&col);
-    // History changed during scoring: the registered model remains, but
-    // the scoring closure failed and discarded its old runtime.
+    // Exercise the completion step directly with the state left behind when
+    // undo or sync discards the runtime during scoring.
     let partial = RwkvOfflineForecastResponse {
         cards: vec![Default::default()],
         ..Default::default()
@@ -136,5 +221,56 @@ fn forecast_polls_again_when_scoring_discards_the_runtime() -> Result<()> {
     assert!(!forecast.available);
     assert!(forecast.cards.is_empty());
     col.rwkv_unload_offline();
+    Ok(())
+}
+
+#[test]
+fn build_transitions_preserve_calibration_failure_until_a_new_registration() -> Result<()> {
+    let _serial = SERIAL.lock().unwrap_or_else(|err| err.into_inner());
+    let (col, _dir) = open_fs_test_collection("rwkv-build-transitions");
+    register_model(&col);
+    {
+        let mut registrations = REGISTERED_MODELS.lock().unwrap();
+        let model = registrations.get_mut(&col.col_path).unwrap();
+        assert_eq!(model.state, BuildState::Building);
+        assert!(model.failed("calibration failed".into(), true));
+        assert_eq!(model.state, BuildState::Retrying);
+        assert_eq!(model.state.status(), (ModelState::Building, String::new()));
+        model.ready();
+        assert_eq!(model.state.status(), (ModelState::Ready, String::new()));
+    }
+    let path = col.col_path.clone();
+    col.close(None)?;
+    let mut col = CollectionBuilder::new(path)
+        .with_desktop_media_paths()
+        .build()?;
+    assert_eq!(col.build_status(), (ModelState::Building, String::new()));
+    assert_eq!(
+        col.calibration_error().as_deref(),
+        Some("calibration failed")
+    );
+    {
+        let mut registrations = REGISTERED_MODELS.lock().unwrap();
+        let model = registrations.get_mut(&col.col_path).unwrap();
+        assert_eq!(model.state, BuildState::Building);
+        assert!(model.failed("first failure".into(), false));
+        model.state.needs_runtime();
+        assert_eq!(model.state, BuildState::Retrying);
+        assert!(!model.failed("retry failed".into(), false));
+    }
+    assert_eq!(
+        col.build_status(),
+        (ModelState::Failed, "retry failed".into())
+    );
+    assert_eq!(
+        col.calibration_error().as_deref(),
+        Some("calibration failed")
+    );
+
+    register_model(&col);
+    assert_eq!(col.build_status(), (ModelState::Building, String::new()));
+    assert_eq!(col.calibration_error(), None);
+    col.rwkv_unload_offline();
+    assert_eq!(col.build_status(), (ModelState::NoModel, String::new()));
     Ok(())
 }

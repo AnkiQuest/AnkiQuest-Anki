@@ -3,7 +3,8 @@
 
 export const AXIS_MIN = 0.6;
 const MAX_HEIGHT = 70;
-const BIN_COUNT = 67;
+const RECALL_BIN_WIDTH = 0.006;
+const BIN_COUNT = Math.ceil((1 - AXIS_MIN) / RECALL_BIN_WIDTH);
 const kinds = ["due", "minimum", "near", "safe"] as const;
 export type ForecastKind = typeof kinds[number];
 

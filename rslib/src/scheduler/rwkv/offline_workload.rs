@@ -15,6 +15,7 @@ use std::collections::BTreeMap;
 use std::io;
 use std::sync::atomic::AtomicBool;
 use std::sync::atomic::AtomicU32;
+use std::sync::atomic::Ordering;
 
 use anki_proto::collection::ComputeRetentionProgress;
 use anki_proto::scheduler::rwkv_comparison_options::Learner;
@@ -124,7 +125,12 @@ impl Collection {
             RUNNING.store(false, Ordering::Release);
             Ok(runtime)
         });
-        *building = Some((self.col_path.clone(), false, handle));
+        *building = Some(OfflineBuild {
+            collection: self.col_path.clone(),
+            calibration: false,
+            progress: Default::default(),
+            handle,
+        });
         Ok(())
     }
 
