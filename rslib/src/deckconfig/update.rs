@@ -122,6 +122,7 @@ impl Collection {
             all_config: self.get_deck_config_with_extra_for_update()?,
             field_names: self.storage.all_field_names()?,
             current_deck: Some(self.get_current_deck_for_update(deck)?),
+            fsrs7_scheduling_penalties_default: fsrs7_enable_scheduling_penalties(&defaults),
             defaults: Some(defaults.into()),
             schema_modified: self
                 .storage

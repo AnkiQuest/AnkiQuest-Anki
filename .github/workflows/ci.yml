@@ -45,12 +45,20 @@ jobs:
 
   minilints:
     runs-on: ubuntu-24.04
+    outputs:
+      rwkv_changed: ${{ steps.rwkv-changes.outputs.any_changed }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 #v7.0.1
         with:
           persist-credentials: false
           fetch-depth: 0
           filter: blob:none
+
+      - name: Check for RWKV runtime changes
+        id: rwkv-changes
+        uses: tj-actions/changed-files@9426d40962ed5378910ee2e21d5f8c6fcbf2dd96 #v47.0.6
+        with:
+          files: rslib/src/rwkv/**
 
       - name: Install Rust toolchain
         uses: actions-rust-lang/setup-rust-toolchain@a188e68d0fd2bd36ad51dccb2b07ba6e75105f30 #v2.0.1
@@ -291,13 +299,15 @@ jobs:
           path: out
           key: build-Linux-${{ github.event.pull_request.number || 'main' }}-${{ github.run_id }}
 
-  # ARM Linux. Runs on pushes to release branches, manual dispatch, or on PRs
-  # with the check:linux label (not on every push to main).
+  # ARM builds exercise the native RWKV kernels whenever they change.
   check-linux-arm:
+    needs: minilints
     if: >-
-      (github.event_name == 'push' && startsWith(github.ref, 'refs/heads/release/'))
+      !cancelled() && (
+      needs.minilints.outputs.rwkv_changed == 'true'
+      || (github.event_name == 'push' && startsWith(github.ref, 'refs/heads/release/'))
       || github.event_name == 'workflow_dispatch'
-      || contains(github.event.pull_request.labels.*.name, 'check:linux')
+      || contains(github.event.pull_request.labels.*.name, 'check:linux'))
     runs-on: ubuntu-24.04-arm
     name: check (linux-arm)
     steps:
@@ -446,12 +456,15 @@ jobs:
           path: out
           key: build-intel-macOS-${{ github.event.pull_request.number || 'main' }}-${{ github.run_id }}
 
-  # Runs on pushes to main or on PRs with the check:macos label.
+  # Include Apple Silicon when the RWKV kernels change.
   check-macos:
+    needs: minilints
     if: >-
-      github.event_name == 'push'
+      !cancelled() && (
+      needs.minilints.outputs.rwkv_changed == 'true'
+      || github.event_name == 'push'
       || github.event_name == 'workflow_dispatch'
-      || contains(github.event.pull_request.labels.*.name, 'check:macos')
+      || contains(github.event.pull_request.labels.*.name, 'check:macos'))
     runs-on: macos-latest
     name: check (macos)
     steps:
@@ -608,13 +621,15 @@ jobs:
           path: out
           key: build-Windows-${{ github.event.pull_request.number || 'main' }}-${{ github.run_id }}
 
-  # ARM Windows. Runs on pushes to release branches, manual dispatch, or on
-  # PRs with the check:windows label (not on every push to main).
+  # Exercise the same native kernels with the Windows ARM toolchain.
   check-windows-arm:
+    needs: minilints
     if: >-
-      (github.event_name == 'push' && startsWith(github.ref, 'refs/heads/release/'))
+      !cancelled() && (
+      needs.minilints.outputs.rwkv_changed == 'true'
+      || (github.event_name == 'push' && startsWith(github.ref, 'refs/heads/release/'))
       || github.event_name == 'workflow_dispatch'
-      || contains(github.event.pull_request.labels.*.name, 'check:windows')
+      || contains(github.event.pull_request.labels.*.name, 'check:windows'))
     runs-on: windows-11-vs2026-arm
     name: check (windows-arm)
     # Unlike the x64 Windows runner, windows-11-arm has no D: drive, so we use
