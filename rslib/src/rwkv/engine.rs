@@ -93,7 +93,16 @@ mod state_scope_bench;
 #[path = "weight_precision_bench.rs"]
 mod weight_precision_bench;
 
+/// Inputs of a model without session inputs; a model with them takes
+/// [`SESSION_FEATURES`] more (see `session_inputs.rs`).
 const CARD_FEATURES: usize = 92;
+use crate::rwkv::session_inputs::SessionState;
+use crate::rwkv::session_inputs::SESSION_FEATURES;
+use crate::rwkv::session_inputs::SESSION_FEATURE_OFFSET;
+/// Runtime cache magic: `..4` without session inputs (the bytes of every
+/// model before them), `..5` with the session state after the features.
+const RUNTIME_CACHE_MAGIC: &[u8; 15] = b"ARWKVPROCSTATE4";
+const RUNTIME_CACHE_MAGIC_SESSION: &[u8; 15] = b"ARWKVPROCSTATE5";
 const HEADS: usize = 4;
 const HEAD_SIZE: usize = D_MODEL / HEADS;
 const ANSWER_EASES: [u8; 4] = [1, 2, 3, 4];
@@ -744,6 +753,29 @@ impl RwkvInference {
         Ok(engine)
     }
 
+    /// Whether the model takes the six session inputs (SM179), from the
+    /// width of its first layer.
+    pub fn session_inputs(&self) -> bool {
+        self.model.session_inputs
+    }
+
+    /// An empty feature state for this model.
+    fn new_feature_state(&self) -> FeatureState {
+        FeatureState::new(self.model.session_inputs)
+    }
+
+    /// Refuses a feature state of a model with other inputs (a runtime cache
+    /// written with or without session inputs).
+    fn check_feature_state(&self, features: &FeatureState) -> io::Result<()> {
+        if features.session.is_some() != self.model.session_inputs {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "RWKV cache belongs to a model with other inputs",
+            ));
+        }
+        Ok(())
+    }
+
     /// Whether the optional answer-time head was loaded with the model.
     pub fn has_answer_time_head(&self) -> bool {
         self.answer_time_head.is_some()
@@ -812,7 +844,7 @@ impl RwkvInference {
     pub(crate) fn answer_time_recalibration_worker(&self) -> Option<Self> {
         self.answer_time_head
             .is_some()
-            .then(|| self.workload_worker(FeatureState::default(), HashMap::new()))
+            .then(|| self.workload_worker(self.new_feature_state(), HashMap::new()))
     }
 
     /// Fits the rolling recalibration of the timed answer-time
@@ -904,7 +936,7 @@ impl RwkvInference {
         );
         let first = labelled[window.fit.start];
         let last = labelled[window.fit.end - 1];
-        let mut worker = self.workload_worker(FeatureState::default(), HashMap::new());
+        let mut worker = self.workload_worker(self.new_feature_state(), HashMap::new());
         let mut history = answer_time_items::AnswerTimeHistory::new();
         let push = |history: &mut answer_time_items::AnswerTimeHistory, input: &ReviewInput| {
             history.push(
@@ -997,9 +1029,9 @@ impl RwkvInference {
         Self {
             #[cfg(test)]
             captured_curves: None,
+            features: FeatureState::new(model.session_inputs),
             model: Arc::new(model),
             answer_time_head: None,
-            features: FeatureState::default(),
             curves: HashMap::new(),
             warm_up_states: ReviewStateMaps::default(),
             stashed_warm_up_state: None,
@@ -1021,14 +1053,16 @@ impl RwkvInference {
             self.curves.insert(input.card_id, heads.curve.clone());
         }
 
-        let answer_heads = if input.is_query {
-            Some(self.answer_heads(&input, &state)?)
+        let answer_curves = if input.is_query {
+            Some(self.answer_curves(&input, &state)?)
         } else {
             None
         };
-        let (intervals, s90s) = answer_heads
+        let (intervals, s90s) = answer_curves
             .as_ref()
-            .map(|heads| self.answer_intervals(&input, heads))
+            .map(|curves| {
+                self.answer_intervals(&input, std::array::from_fn(|index| &curves[index]))
+            })
             .unwrap_or(([None; 4], [None; 4]));
         let (current_interval, current_s90) = self.current_intervals(&input, &heads);
         let curve_retrievability = current_curve_retrievability(&input, &heads.curve);
@@ -1089,7 +1123,10 @@ impl RwkvInference {
             .map(|(heads, request)| {
                 let query_heads = &heads[0];
                 let answer_heads = &heads[1..];
-                let (intervals, s90s) = self.answer_intervals(&request.input, answer_heads);
+                let (intervals, s90s) = self.answer_intervals(
+                    &request.input,
+                    std::array::from_fn(|index| &answer_heads[index].curve),
+                );
                 let (current_interval, current_s90) =
                     self.current_intervals(&request.input, query_heads);
                 ReviewPredictionOutput {
@@ -1239,6 +1276,7 @@ impl RwkvInference {
             ));
         };
         let mut base_features = read_runtime_feature_state(runtime_state)?;
+        self.check_feature_state(&base_features)?;
         let base_state_maps = ReviewStateMaps::from_serialized(
             &snapshot.card_states,
             &snapshot.note_states,
@@ -1378,7 +1416,7 @@ impl RwkvInference {
     ) -> io::Result<Vec<(usize, f32)>> {
         const CHUNK: usize = 8192;
         let total = reviews.len();
-        let mut worker = self.workload_worker(FeatureState::default(), HashMap::new());
+        let mut worker = self.workload_worker(self.new_feature_state(), HashMap::new());
         let mut predictions = Vec::with_capacity(total);
         progress(0, total.min(u32::MAX as usize) as u32)?;
         for (chunk_index, chunk) in reviews.chunks(CHUNK).enumerate() {
@@ -2052,8 +2090,9 @@ insert into segments (
         if self.stashed_warm_up_state.is_some() {
             return Err(io::Error::other("RWKV resident state is already stashed"));
         }
+        let empty_features = self.new_feature_state();
         self.stashed_warm_up_state = Some(StashedWarmUpState {
-            features: mem::take(&mut self.features),
+            features: mem::replace(&mut self.features, empty_features),
             curves: mem::take(&mut self.curves),
             warm_up_states: mem::take(&mut self.warm_up_states),
             spill: None,
@@ -2173,28 +2212,53 @@ insert into segments (
         })
     }
 
-    fn answer_heads(
+    /// The four answer-lane curves of a query.
+    ///
+    /// The answer lanes are only used for their interval searches
+    /// (`answer_intervals`); their next state and button probabilities are
+    /// never consumed. This path therefore decodes the five stored module
+    /// states once (instead of once per lane), and each lane runs only the
+    /// trunk plus the curve head: no next-state compaction and no button
+    /// head. The decoded states and the layer steps are the same
+    /// as in `review_heads`, so the curves are bit-identical; only unused
+    /// outputs are skipped.
+    fn answer_curves(
         &mut self,
         input: &ReviewInput,
         state: &ReviewState<'_>,
-    ) -> io::Result<[ReviewHeads; 4]> {
-        let mut heads = Vec::with_capacity(ANSWER_EASES.len());
+    ) -> io::Result<[ReviewCurve; 4]> {
+        let card_state = deserialize_module_state(state.card)?;
+        let deck_state = deserialize_module_state(state.deck)?;
+        let note_state = deserialize_module_state(state.note)?;
+        let preset_state = deserialize_module_state(state.preset)?;
+        let global_state = deserialize_module_state(state.global)?;
+        let decoded = SrsStateRef {
+            card: card_state.as_ref(),
+            deck: deck_state.as_ref(),
+            note: note_state.as_ref(),
+            preset: preset_state.as_ref(),
+            global: global_state.as_ref(),
+        }
+        .decoded_or_fresh();
+
+        let mut curves = Vec::with_capacity(ANSWER_EASES.len());
         for ease in ANSWER_EASES {
-            heads.push(self.review_heads(&simulated_answer_input(input, ease), state)?);
+            let simulated = simulated_answer_input(input, ease);
+            let features = self.features.features_for(&simulated);
+            curves.push(self.model.review_curve_with_decoded(&features, &decoded));
         }
 
-        match heads.try_into() {
-            Ok(heads) => Ok(heads),
-            Err(_) => unreachable!("answer head count should be fixed"),
+        match curves.try_into() {
+            Ok(curves) => Ok(curves),
+            Err(_) => unreachable!("answer curve count should be fixed"),
         }
     }
 
     fn answer_intervals(
         &self,
         input: &ReviewInput,
-        answer_heads: &[ReviewHeads],
+        curves: [&ReviewCurve; 4],
     ) -> ([Option<f32>; 4], [Option<f32>; 4]) {
-        let curves = std::array::from_fn(|index| &answer_heads[index].curve);
         let target_retentions = std::array::from_fn(|index| {
             input.target_retentions[index].unwrap_or(self.target_retention)
         });
@@ -2272,7 +2336,7 @@ insert into segments (
     }
 
     fn runtime_cache_state_len(&self) -> usize {
-        b"ARWKVPROCSTATE4".len()
+        RUNTIME_CACHE_MAGIC.len()
             + 1
             + self.features.cache_state_len()
             + 4
@@ -2284,7 +2348,11 @@ insert into segments (
     }
 
     fn write_runtime_cache_state(&self, out: &mut impl io::Write) -> io::Result<()> {
-        out.write_all(b"ARWKVPROCSTATE4")?;
+        out.write_all(if self.features.session.is_some() {
+            RUNTIME_CACHE_MAGIC_SESSION
+        } else {
+            RUNTIME_CACHE_MAGIC
+        })?;
         out.write_all(&[u8::from(SMALL_MODEL)])?;
         self.features.write_cache_state_to(out)?;
         write_state_cache_u32(out, self.curves.len())?;
@@ -2299,6 +2367,7 @@ insert into segments (
 
     pub fn restore_cache_state(&mut self, bytes: &[u8]) -> io::Result<()> {
         let (features, curves) = read_runtime_cache_state(bytes)?;
+        self.check_feature_state(&features)?;
         self.features = features;
         self.curves = curves;
         Ok(())
@@ -2306,6 +2375,7 @@ insert into segments (
 
     fn worker_from_cache_state(&self, bytes: &[u8]) -> io::Result<RwkvInference> {
         let (features, curves) = read_runtime_cache_state(bytes)?;
+        self.check_feature_state(&features)?;
         Ok(self.workload_worker(features, curves))
     }
 
@@ -2324,6 +2394,7 @@ insert into segments (
             ));
         };
         let base_features = read_runtime_feature_state(&runtime_state)?;
+        self.check_feature_state(&base_features)?;
         let base_state = ReviewStateMaps::from_snapshot_for_inputs(&snapshot, &inputs)?;
         drop(snapshot);
         self.simulate_workload_with_state(inputs, base_features, &base_state, config, progress)
@@ -2907,16 +2978,31 @@ fn predict_retrievability_many_after_reviews_for_identity(
         .collect()
 }
 
+/// Whether a runtime cache carries the session state.
+fn read_runtime_cache_magic(cursor: &mut Cursor<'_>) -> io::Result<bool> {
+    let magic = cursor.bytes(RUNTIME_CACHE_MAGIC.len())?;
+    if magic == RUNTIME_CACHE_MAGIC {
+        Ok(false)
+    } else if magic == RUNTIME_CACHE_MAGIC_SESSION {
+        Ok(true)
+    } else {
+        Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "unexpected file magic",
+        ))
+    }
+}
+
 fn read_runtime_feature_state(bytes: &[u8]) -> io::Result<FeatureState> {
     let mut cursor = Cursor::new(bytes);
-    cursor.expect_magic(b"ARWKVPROCSTATE4")?;
+    let session = read_runtime_cache_magic(&mut cursor)?;
     if cursor.u8()? != u8::from(SMALL_MODEL) {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
             "RWKV cache belongs to a different model",
         ));
     }
-    let features = FeatureState::read_cache_state(&mut cursor)?;
+    let features = FeatureState::read_cache_state(&mut cursor, session)?;
     let curve_count = cursor.u32()? as usize;
     for _ in 0..curve_count {
         cursor.i64()?;
@@ -2940,14 +3026,14 @@ fn read_runtime_feature_state(bytes: &[u8]) -> io::Result<FeatureState> {
 
 fn read_runtime_cache_state(bytes: &[u8]) -> io::Result<(FeatureState, HashMap<i64, ReviewCurve>)> {
     let mut cursor = Cursor::new(bytes);
-    cursor.expect_magic(b"ARWKVPROCSTATE4")?;
+    let session = read_runtime_cache_magic(&mut cursor)?;
     if cursor.u8()? != u8::from(SMALL_MODEL) {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
             "RWKV cache belongs to a different model",
         ));
     }
-    let features = FeatureState::read_cache_state(&mut cursor)?;
+    let features = FeatureState::read_cache_state(&mut cursor, session)?;
     let curve_count = cursor.count(16)?; // card id + two vector lengths
     let mut curves = HashMap::with_capacity(curve_count);
     for _ in 0..curve_count {
@@ -3262,6 +3348,9 @@ struct FeatureState {
     id_encodings: HashMap<(IdKind, i64), Vec<f32>>,
     id_rng: TorchIdRng,
     review_index: i64,
+    /// The session inputs' state (SM179); `Some` only for a model with
+    /// session inputs.
+    session: Option<SessionState>,
 }
 
 impl Default for FeatureState {
@@ -3281,6 +3370,7 @@ impl Default for FeatureState {
             id_encodings: HashMap::new(),
             id_rng: TorchIdRng::default(),
             review_index: 0,
+            session: None,
         }
     }
 }
@@ -3301,6 +3391,7 @@ struct FeatureStateForCard {
     card_elapsed_seconds_cumulative: Option<i64>,
     review_index: i64,
     id_encodings: Option<IdEncodingSnapshot>,
+    session: Option<SessionState>,
 }
 
 #[derive(Clone)]
@@ -3316,6 +3407,24 @@ struct IdEncodingSnapshotEntry {
 }
 
 impl FeatureState {
+    /// An empty state for a model with (`true`) or without session inputs.
+    fn new(session_inputs: bool) -> Self {
+        Self {
+            session: session_inputs.then(SessionState::default),
+            ..Self::default()
+        }
+    }
+
+    /// Inputs per row: [`CARD_FEATURES`], plus the session inputs if any.
+    fn width(&self) -> usize {
+        CARD_FEATURES
+            + if self.session.is_some() {
+                SESSION_FEATURES
+            } else {
+                0
+            }
+    }
+
     fn state_for_card(&self, card_id: i64) -> FeatureStateForCard {
         FeatureStateForCard {
             card_id,
@@ -3335,6 +3444,7 @@ impl FeatureState {
                 .copied(),
             review_index: self.review_index,
             id_encodings: None,
+            session: self.session.clone(),
         }
     }
 
@@ -3366,6 +3476,7 @@ impl FeatureState {
         self.today_reviews = state.today_reviews;
         self.today_new_cards = state.today_new_cards;
         self.review_index = state.review_index;
+        self.session.clone_from(&state.session);
 
         if state.card_was_seen {
             self.card_set.insert(state.card_id, ());
@@ -3456,7 +3567,7 @@ impl FeatureState {
             today_new_cards += 1;
         }
 
-        let mut features = Vec::with_capacity(CARD_FEATURES);
+        let mut features = Vec::with_capacity(self.width());
         features.extend([
             scale_elapsed_days(elapsed_days),
             scale_elapsed_days_cumulative(elapsed_days_cumulative),
@@ -3495,6 +3606,10 @@ impl FeatureState {
             },
             if input.is_query { 1.0 } else { 0.0 },
         ]);
+        if let Some(session) = &self.session {
+            debug_assert_eq!(features.len(), SESSION_FEATURE_OFFSET);
+            features.extend(session.features(input.show_millis));
+        }
 
         // Preview unseen IDs using the answer's allocation order, without
         // reserving encodings or advancing the committed RNG.
@@ -3511,7 +3626,7 @@ impl FeatureState {
             }
         }
         append_day_offset_encoding(&mut features, day_offset, day_offset_first);
-        debug_assert_eq!(features.len(), CARD_FEATURES);
+        debug_assert_eq!(features.len(), self.width());
         #[cfg(test)]
         rwkv_warmup_profile_record(RwkvWarmupProfileBucket::FeaturesFor, profile_started);
         features
@@ -3559,6 +3674,13 @@ impl FeatureState {
         self.last_new_cards
             .insert(input.card_id, self.card_set.len() as i64);
         self.review_index += 1;
+        if let (Some(session), Some(show_millis)) = (&mut self.session, input.show_millis) {
+            session.store(
+                show_millis,
+                input.duration_millis.unwrap_or(0),
+                input.ease == Some(1),
+            );
+        }
 
         #[cfg(test)]
         rwkv_warmup_profile_record(RwkvWarmupProfileBucket::FeaturesStore, profile_started);
@@ -3591,6 +3713,10 @@ impl FeatureState {
             + 8
             + state_cache_id_encodings_len(&self.id_encodings)
             + self.id_rng.cache_state_len()
+            + self
+                .session
+                .as_ref()
+                .map_or(0, SessionState::cache_state_len)
     }
 
     fn write_cache_state_to(&self, out: &mut impl io::Write) -> io::Result<()> {
@@ -3607,10 +3733,16 @@ impl FeatureState {
         write_state_cache_i64_map(out, &self.card_elapsed_seconds_cumulative)?;
         out.write_all(&self.review_index.to_le_bytes())?;
         write_state_cache_id_encodings(out, &self.id_encodings)?;
-        self.id_rng.write_cache_state_to(out)
+        self.id_rng.write_cache_state_to(out)?;
+        if let Some(session) = &self.session {
+            session.write_cache_state_to(out)?;
+        }
+        Ok(())
     }
 
-    fn read_cache_state(cursor: &mut Cursor<'_>) -> io::Result<Self> {
+    /// Reads a state written by [`Self::write_cache_state_to`]; `session`
+    /// says whether it carries the session state (the runtime cache magic).
+    fn read_cache_state(cursor: &mut Cursor<'_>, session: bool) -> io::Result<Self> {
         Ok(Self {
             first_day_offset: cursor.option_i64()?,
             previous_day_offset: cursor.option_i64()?,
@@ -3626,6 +3758,11 @@ impl FeatureState {
             review_index: cursor.i64()?,
             id_encodings: read_id_encodings(cursor)?,
             id_rng: TorchIdRng::read_cache_state(cursor)?,
+            session: if session {
+                Some(SessionState::read_cache_state(|| cursor.i64())?)
+            } else {
+                None
+            },
         })
     }
 }
@@ -4083,6 +4220,29 @@ impl WeightMap {
         })
     }
 
+    /// The model's input width: [`CARD_FEATURES`], or [`CARD_FEATURES`] +
+    /// [`SESSION_FEATURES`] for a model with session inputs (SM179).
+    fn card_features(&self) -> io::Result<usize> {
+        let name = "features2card.0.weight";
+        let shape = &self
+            .tensors
+            .get(name)
+            .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, missing_weight(name)))?
+            .shape;
+        match shape.as_slice() {
+            &[_, width] if width == CARD_FEATURES || width == CARD_FEATURES + SESSION_FEATURES => {
+                Ok(width)
+            }
+            _ => Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!(
+                    "weight {name} has shape {shape:?}, expected {CARD_FEATURES} or {} inputs",
+                    CARD_FEATURES + SESSION_FEATURES
+                ),
+            )),
+        }
+    }
+
     fn tensor(&self, name: &str, shape: &[usize]) -> io::Result<&Tensor> {
         let tensor = self
             .tensors
@@ -4252,6 +4412,10 @@ struct SrsModel {
     /// The engine's layer counts and schedule, or the tiny model's (one card
     /// layer) in the small engine; read from the weights at load.
     layer_plan: LayerPlan,
+    /// Whether the first layer takes the six session inputs (SM179): read
+    /// from its width, [`CARD_FEATURES`] or [`CARD_FEATURES`] +
+    /// [`SESSION_FEATURES`].
+    session_inputs: bool,
 }
 
 #[cfg(any(not(any(target_os = "macos", target_arch = "aarch64")), test))]
@@ -4325,6 +4489,7 @@ impl SrsModel {
 
     fn from_weights(weights: WeightMap) -> io::Result<Self> {
         let layer_plan = layer_plan_for(&weights);
+        let card_features = weights.card_features()?;
         let modules = layer_plan
             .module_layers
             .iter()
@@ -4333,7 +4498,7 @@ impl SrsModel {
             .collect::<io::Result<Vec<_>>>()?;
 
         Ok(Self {
-            features_0: weights.linear("features2card.0", CARD_FEATURES, HEAD_DIM, true)?,
+            features_0: weights.linear("features2card.0", card_features, HEAD_DIM, true)?,
             features_norm: weights.layer_norm("features2card.2", HEAD_DIM, 1e-5)?,
             features_3: weights.linear("features2card.3", HEAD_DIM, D_MODEL, true)?,
             modules,
@@ -4369,6 +4534,7 @@ impl SrsModel {
             p_linear: weights.linear("p_linear", HEAD_DIM, 4, true)?,
             leak_free_inputs: false,
             layer_plan,
+            session_inputs: card_features == CARD_FEATURES + SESSION_FEATURES,
         })
     }
 
@@ -4502,10 +4668,10 @@ impl SrsModel {
     ) -> io::Result<()> {
         let rows = items.len();
         scratch.feature_input.clear();
-        scratch.feature_input.reserve(rows * CARD_FEATURES);
+        scratch.feature_input.reserve(rows * self.features_0.input);
         for item in items {
             scratch.feature_input.extend_from_slice(item.features);
-            let start = scratch.feature_input.len() - CARD_FEATURES;
+            let start = scratch.feature_input.len() - item.features.len();
             self.zero_unused_features(&mut scratch.feature_input[start..]);
         }
 
@@ -4591,11 +4757,11 @@ impl SrsModel {
         head_w = self.head_w_norm.apply(&head_w);
         head_w = self.head_w_4.apply(&head_w);
         if let Some([w, s, d]) = &self.power_heads {
-            return ReviewCurve {
-                weights: softmax(&w.apply(&head_w)),
-                ahead_logits: vec![],
-                power: Some((s.apply(&head_w), d.apply(&head_w))),
-            };
+            return ReviewCurve::new(
+                vec![],
+                softmax(&w.apply(&head_w)),
+                Some((s.apply(&head_w), d.apply(&head_w))),
+            );
         }
         let weights = softmax(&self.w_linear.as_ref().unwrap().apply(&head_w));
 
@@ -4603,11 +4769,7 @@ impl SrsModel {
         relu_in_place(&mut ahead);
         let ahead_logits = self.ahead_linear.as_ref().unwrap().apply(&ahead);
 
-        ReviewCurve {
-            ahead_logits,
-            weights,
-            power: None,
-        }
+        ReviewCurve::new(ahead_logits, weights, None)
     }
 
     /// The retrievability head shared by the per-review and bulk replay
@@ -4642,34 +4804,8 @@ impl SrsModel {
 
         #[cfg(test)]
         let _module_profile_started = rwkv_warmup_profile_start();
-        let states = [
-            state.card,
-            state.deck,
-            state.note,
-            state.preset,
-            state.global,
-        ];
-        let decoded: Vec<_> = states
-            .iter()
-            .map(|state| state.and_then(ModuleState::decoded_or_fresh))
-            .collect();
-        let mut x = x;
-        let mut v0 = [const { Vec::new() }; 5];
-        let mut next: [Vec<LayerState>; 5] = std::array::from_fn(|_| Vec::new());
-        for &(module_id, layer_id) in self.layer_plan.steps {
-            let previous = decoded[module_id]
-                .as_ref()
-                .and_then(|state| state.layers.get(layer_id));
-            let (out, value, layer_state) = self.modules[module_id].layers[layer_id].run(
-                &x,
-                &v0[module_id],
-                previous,
-                self.modules[module_id].precision,
-            );
-            x = out;
-            v0[module_id] = value;
-            next[module_id].push(layer_state);
-        }
+        let decoded = state.decoded_or_fresh();
+        let (x, mut next) = self.layer_steps(x, &decoded);
         let [card_state, deck_state, note_state, preset_state, global_state] =
             std::array::from_fn(|id| {
                 ModuleState {
@@ -4705,6 +4841,47 @@ impl SrsModel {
         #[cfg(test)]
         rwkv_warmup_profile_record(RwkvWarmupProfileBucket::ModelReview, review_profile_started);
         heads
+    }
+
+    /// Runs the model's layer schedule from the feature-MLP output and collects
+    /// the per-module next layer states, given the already-decoded input
+    /// states.
+    fn layer_steps(
+        &self,
+        mut x: Vec<f32>,
+        decoded: &[Option<Cow<'_, ModuleState>>],
+    ) -> (Vec<f32>, [Vec<LayerState>; 5]) {
+        let mut v0 = [const { Vec::new() }; 5];
+        let mut next: [Vec<LayerState>; 5] = std::array::from_fn(|_| Vec::new());
+        for &(module_id, layer_id) in self.layer_plan.steps {
+            let previous = decoded[module_id]
+                .as_ref()
+                .and_then(|state| state.layers.get(layer_id));
+            let (out, value, layer_state) = self.modules[module_id].layers[layer_id].run(
+                &x,
+                &v0[module_id],
+                previous,
+                self.modules[module_id].precision,
+            );
+            x = out;
+            v0[module_id] = value;
+            next[module_id].push(layer_state);
+        }
+        (x, next)
+    }
+
+    /// The curve head only (the answer-lane path). The trunk and the layer
+    /// steps are exactly those of [`Self::review_features`]; only the
+    /// unused button head and the next-state compaction are skipped.
+    fn review_curve_with_decoded(
+        &self,
+        features: &[f32],
+        decoded: &[Option<Cow<'_, ModuleState>>],
+    ) -> ReviewCurve {
+        let x = self.feature_mlp(features);
+        let (x, _next) = self.layer_steps(x, decoded);
+        let x = self.prehead_norm.apply(&x);
+        self.curve_head(&x)
     }
 
     /// The answer-time head's frozen inputs at a query and the instant head's
@@ -5000,9 +5177,59 @@ struct ReviewCurve {
     ahead_logits: Vec<f32>,
     weights: Vec<f32>,
     power: Option<(Vec<f32>, Vec<f32>)>,
+    /// `(1e-7 + exp(s), exp(d))` for the power form, derived from `power` by
+    /// [`ReviewCurve::new`].
+    ///
+    /// One displayed answer evaluates about 848 curves in `answer_intervals`,
+    /// and the two `exp` calls per component are curve constants. Hoisting
+    /// them removes a large part of the call cost while every operation
+    /// that depends on `elapsed_seconds` keeps its exact order (bit-identical
+    /// output). Derived data only: it is not part of the state-cache
+    /// format, and `read_cache_state` recreates it.
+    power_terms: Option<(Vec<f32>, Vec<f32>)>,
+    /// `s_space` per weight for the non-power (basis) form, derived from the
+    /// weight index by `new`.
+    basis_scales: Option<Vec<f32>>,
 }
 
 impl ReviewCurve {
+    /// Builds a curve together with its `predict_curve` constants. The
+    /// constants are a pure function of the head outputs, so the cache
+    /// format and all arithmetic on `elapsed_seconds` stay unchanged.
+    fn new(ahead_logits: Vec<f32>, weights: Vec<f32>, power: Option<(Vec<f32>, Vec<f32>)>) -> Self {
+        let power_terms = power.as_ref().map(|(scales, decays)| {
+            (
+                scales
+                    .iter()
+                    .map(|scale| 1e-7 + scale.clamp(-25.0, 25.0).exp())
+                    .collect(),
+                decays
+                    .iter()
+                    .map(|decay| decay.clamp(-25.0, 25.0).exp())
+                    .collect(),
+            )
+        });
+        let basis_scales = if power.is_none() {
+            Some(
+                (0..weights.len())
+                    .map(|index| {
+                        let s_space_raw = linspace_exp(index, 128, 18.5);
+                        0.1 + (s_space_raw - 1.0) * (22.0_f32 - 18.5).exp()
+                    })
+                    .collect(),
+            )
+        } else {
+            None
+        };
+        Self {
+            ahead_logits,
+            weights,
+            power,
+            power_terms,
+            basis_scales,
+        }
+    }
+
     #[cfg(test)]
     fn write_cache_state(&self, out: &mut Vec<u8>) {
         self.write_cache_state_to(out)
@@ -5042,11 +5269,7 @@ impl ReviewCurve {
                 ))
             }
         };
-        Ok(Self {
-            ahead_logits,
-            weights,
-            power,
-        })
+        Ok(Self::new(ahead_logits, weights, power))
     }
 }
 
@@ -5060,6 +5283,21 @@ struct SrsStateRef<'a> {
 }
 
 impl<'a> SrsStateRef<'a> {
+    /// The decoded module states, treating a state that cannot be decoded as
+    /// fresh. The fallible paths validate the stored bytes first and use
+    /// [`Self::try_decoded`] instead.
+    fn decoded_or_fresh(self) -> [Option<Cow<'a, ModuleState>>; 5] {
+        let mut decoded = std::array::from_fn(|_| None);
+        for (slot, state) in
+            decoded
+                .iter_mut()
+                .zip([self.card, self.deck, self.note, self.preset, self.global])
+        {
+            *slot = state.and_then(ModuleState::decoded_or_fresh);
+        }
+        decoded
+    }
+
     fn try_decoded(self) -> io::Result<[Option<Cow<'a, ModuleState>>; 5]> {
         let mut decoded = std::array::from_fn(|_| None);
         for (slot, (scope, state)) in decoded.iter_mut().zip([
@@ -7060,26 +7298,28 @@ fn current_curve_retrievability(input: &ReviewInput, curve: &ReviewCurve) -> Opt
 
 fn predict_curve(curve: &ReviewCurve, elapsed_seconds: f32) -> f32 {
     let elapsed_seconds = elapsed_seconds.max(1.0);
-    if let Some((scales, decays)) = &curve.power {
+    if curve.power.is_some() {
+        let (scales, decays) = curve
+            .power_terms
+            .as_ref()
+            .expect("power terms are derived in ReviewCurve::new");
         let raw: f32 = curve
             .weights
             .iter()
             .zip(scales)
             .zip(decays)
-            .map(|((&w, &s), &d)| {
-                w * (-d.clamp(-25.0, 25.0).exp()
-                    * (elapsed_seconds / (1e-7 + s.clamp(-25.0, 25.0).exp())).ln_1p())
-                .exp()
-            })
+            .map(|((&w, &scale), &decay)| w * (-decay * (elapsed_seconds / scale).ln_1p()).exp())
             .sum();
         let raw = 1e-5 + (1.0 - 2e-5) * raw;
         return sigmoid((raw / (1.0 - raw)).ln() + 1e-5);
     }
+    let scales = curve
+        .basis_scales
+        .as_ref()
+        .expect("basis scales are derived in ReviewCurve::new");
     let mut raw_probability = 0.0;
-    for (index, weight) in curve.weights.iter().enumerate() {
-        let s_space_raw = linspace_exp(index, 128, 18.5);
-        let s_space = 0.1 + (s_space_raw - 1.0) * (22.0_f32 - 18.5).exp();
-        raw_probability += weight * 0.9_f32.powf(elapsed_seconds / s_space);
+    for (weight, s_space) in curve.weights.iter().zip(scales) {
+        raw_probability += weight * 0.9_f32.powf(elapsed_seconds / *s_space);
     }
     1e-5 + (1.0 - 2e-5) * raw_probability
 }
@@ -10955,6 +11195,7 @@ order by e.id, e.cid
                 current_elapsed_seconds: Some(elapsed_seconds),
                 target_retentions: [Some(0.9), Some(0.9), Some(0.9), Some(0.9)],
                 enforce_grade_order: true,
+                show_millis: None,
             });
         }
 
@@ -11743,6 +11984,7 @@ order by e.id, e.cid
                     current_elapsed_seconds: Some(next().rem_euclid(45 * 86_400) - 1),
                     target_retentions: [Some(0.9), Some(0.9), Some(0.9), Some(0.9)],
                     enforce_grade_order: true,
+                    show_millis: None,
                 }
             })
             .collect()
@@ -11773,6 +12015,7 @@ order by e.id, e.cid
                     current_elapsed_seconds: Some(next().rem_euclid(45 * 86_400) - 1),
                     target_retentions: [Some(0.9), Some(0.9), Some(0.9), Some(0.9)],
                     enforce_grade_order: true,
+                    show_millis: None,
                 }
             })
             .collect()
@@ -13109,11 +13352,7 @@ order by e.id, e.cid
         if SMALL_MODEL {
             return; // the big model's 128-curve head
         }
-        let curve = ReviewCurve {
-            power: None,
-            ahead_logits: vec![20.0],
-            weights: vec![1.0],
-        };
+        let curve = ReviewCurve::new(vec![20.0], vec![1.0], None);
 
         assert_eq!(interval_for_curve(&curve, 0.0, 365), Some(365));
     }
@@ -13121,11 +13360,7 @@ order by e.id, e.cid
     fn basis_curve(basis_index: usize) -> ReviewCurve {
         let mut weights = vec![0.0; basis_index + 1];
         weights[basis_index] = 1.0;
-        ReviewCurve {
-            power: None,
-            ahead_logits: vec![0.0],
-            weights,
-        }
+        ReviewCurve::new(vec![0.0], weights, None)
     }
 
     #[test]
@@ -13150,11 +13385,7 @@ order by e.id, e.cid
 
     #[test]
     fn rwkv_crossings_already_at_target_use_one_second() {
-        let power_curve = ReviewCurve {
-            power: Some((vec![0.0], vec![0.0])),
-            ahead_logits: vec![0.0],
-            weights: vec![1.0],
-        };
+        let power_curve = ReviewCurve::new(vec![0.0], vec![1.0], Some((vec![0.0], vec![0.0])));
         let one_second = 1.0 / SECONDS_PER_DAY as f32;
         for curve in [basis_curve(0), power_curve] {
             for target in [0.9, predict_curve(&curve, 1.0)] {
@@ -13192,16 +13423,9 @@ order by e.id, e.cid
         if SMALL_MODEL {
             return; // the big model's 128-curve head
         }
-        let curve = ReviewCurve {
-            power: None,
-            ahead_logits: vec![-20.0, 20.0, -20.0, 20.0],
-            weights: vec![0.2, 0.3, 0.5],
-        };
-        let same_weights = ReviewCurve {
-            power: None,
-            ahead_logits: vec![20.0, -20.0, 20.0, -20.0],
-            weights: curve.weights.clone(),
-        };
+        let curve = ReviewCurve::new(vec![-20.0, 20.0, -20.0, 20.0], vec![0.2, 0.3, 0.5], None);
+        let same_weights =
+            ReviewCurve::new(vec![20.0, -20.0, 20.0, -20.0], curve.weights.clone(), None);
         let elapsed_seconds = [1.0, 60.0, 3_600.0, 86_400.0, 2_592_000.0];
         let values = elapsed_seconds.map(|seconds| predict_curve(&curve, seconds));
 
@@ -13256,11 +13480,7 @@ order by e.id, e.cid
         let curve_for_basis_index = |basis_index: usize| {
             let mut weights = vec![0.0; basis_index + 1];
             weights[basis_index] = 1.0;
-            ReviewCurve {
-                power: None,
-                ahead_logits: vec![0.0],
-                weights,
-            }
+            ReviewCurve::new(vec![0.0], weights, None)
         };
         let curves = [
             curve_for_basis_index(100),
@@ -13296,6 +13516,7 @@ order by e.id, e.cid
             current_elapsed_seconds: Some(259_200),
             target_retentions: [Some(0.81), Some(0.82), Some(0.83), Some(0.84)],
             enforce_grade_order: true,
+            show_millis: None,
         };
 
         let good = simulated_answer_input(&input, 3);
@@ -13324,6 +13545,7 @@ order by e.id, e.cid
             current_elapsed_seconds: Some(259_200),
             target_retentions: [Some(0.81), Some(0.82), Some(0.83), Some(0.84)],
             enforce_grade_order: true,
+            show_millis: None,
         };
 
         assert_eq!(elapsed_seconds(&query), 259_200);
@@ -13354,12 +13576,9 @@ order by e.id, e.cid
             current_elapsed_seconds: Some(123_456),
             target_retentions: [Some(0.9); 4],
             enforce_grade_order: true,
+            show_millis: None,
         };
-        let curve = ReviewCurve {
-            power: None,
-            ahead_logits: vec![],
-            weights: vec![0.2, 0.3, 0.5],
-        };
+        let curve = ReviewCurve::new(vec![], vec![0.2, 0.3, 0.5], None);
 
         assert_eq!(
             current_curve_retrievability(&input, &curve),
@@ -13455,6 +13674,7 @@ order by e.id, e.cid
                 current_elapsed_seconds: Some((index % 31 * 86_400) as i64),
                 target_retentions: [Some(0.9); 4],
                 enforce_grade_order: true,
+                show_millis: None,
             }
         }
 
@@ -13795,10 +14015,11 @@ order by e.id, e.cid
                 )
                 .unwrap()
         });
-        let (ordered, _) = worker.answer_intervals(&query, &heads);
+        let curves = std::array::from_fn(|index| &heads[index].curve);
+        let (ordered, _) = worker.answer_intervals(&query, curves);
         let mut without_order = query.clone();
         without_order.enforce_grade_order = false;
-        let (unordered, _) = worker.answer_intervals(&without_order, &heads);
+        let (unordered, _) = worker.answer_intervals(&without_order, curves);
         assert_ne!(ordered, unordered, "fixture must exercise grade ordering");
 
         let inputs = vec![query; 4];
@@ -13924,6 +14145,7 @@ order by e.id, e.cid
                     current_elapsed_seconds: Some((card_id % 9) * 86_400 + 300),
                     target_retentions: [None; 4],
                     enforce_grade_order: true,
+                    show_millis: None,
                 },
                 interval_days: Some(card_id % 9 + 1),
                 ease_factor: Some(2500),
@@ -14062,6 +14284,7 @@ order by e.id, e.cid
             current_elapsed_seconds: Some(259_200),
             target_retentions: [None; 4],
             enforce_grade_order: true,
+            show_millis: None,
         };
 
         let values = features.features_for(&input);
@@ -14093,6 +14316,7 @@ order by e.id, e.cid
             current_elapsed_seconds: Some(-9),
             target_retentions: [None; 4],
             enforce_grade_order: true,
+            show_millis: None,
         };
         let zero = ReviewInput {
             duration_millis: Some(0),
@@ -14138,6 +14362,7 @@ order by e.id, e.cid
             current_elapsed_seconds: Some(259_200),
             target_retentions: [None; 4],
             enforce_grade_order: true,
+            show_millis: None,
         };
 
         for (state, expected_scaled_state) in [(2, 0.0), (4, 2.0), (5, 3.0)] {
@@ -14174,6 +14399,7 @@ order by e.id, e.cid
             current_elapsed_seconds: Some(259_200),
             target_retentions: [None; 4],
             enforce_grade_order: true,
+            show_millis: None,
         };
         let second = ReviewInput {
             card_id: 124,
@@ -14206,6 +14432,7 @@ order by e.id, e.cid
             current_elapsed_seconds: Some(259_200),
             target_retentions: [None; 4],
             enforce_grade_order: true,
+            show_millis: None,
         };
 
         features.store_review(&input);
@@ -14235,6 +14462,7 @@ order by e.id, e.cid
             current_elapsed_seconds: Some(259_200),
             target_retentions: [None; 4],
             enforce_grade_order: true,
+            show_millis: None,
         };
 
         let values = features.features_for(&input);
@@ -14274,6 +14502,7 @@ order by e.id, e.cid
             current_elapsed_seconds: Some(259_200),
             target_retentions: [None; 4],
             enforce_grade_order: true,
+            show_millis: None,
         };
 
         let values = features.features_for(&input);
@@ -14299,13 +14528,14 @@ order by e.id, e.cid
             current_elapsed_seconds: Some(259_200),
             target_retentions: [None; 4],
             enforce_grade_order: true,
+            show_millis: None,
         };
         let first_values = features.features_for(&input);
 
         let mut cache = Vec::new();
         features.write_cache_state(&mut cache);
         let mut cursor = Cursor::new(&cache);
-        let mut restored = FeatureState::read_cache_state(&mut cursor).unwrap();
+        let mut restored = FeatureState::read_cache_state(&mut cursor, false).unwrap();
         cursor.expect_end().unwrap();
 
         let restored_first_values = restored.features_for(&input);
@@ -14338,6 +14568,7 @@ order by e.id, e.cid
             current_elapsed_seconds: Some(259_200),
             target_retentions: [None; 4],
             enforce_grade_order: true,
+            show_millis: None,
         }
     }
 
@@ -14492,6 +14723,7 @@ order by e.id, e.cid
             current_elapsed_seconds: Some(259_200),
             target_retentions: [None; 4],
             enforce_grade_order: true,
+            show_millis: None,
         };
 
         features.store_review(&input);
@@ -14858,6 +15090,7 @@ order by e.id, e.cid
                 current_elapsed_seconds: Some(elapsed_seconds),
                 target_retentions: [None; 4],
                 enforce_grade_order: true,
+                show_millis: None,
             });
         }
         Ok((reviews, outcomes, target_reviews))
