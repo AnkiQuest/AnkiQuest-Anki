@@ -245,19 +245,15 @@ fn fsrs_params_stripped_on_export_without_scheduling() {
     assert!(conf.inner.fsrs_params_6.is_empty());
 }
 
-#[test]
-fn import_keeps_cards_when_fsrs_repair_fails() -> Result<()> {
-    let (mut source, directory) = open_fs_test_collection("fsrs-repair-source");
-    let (mut target, _target_dir) = open_fs_test_collection("fsrs-repair-target");
-    NoteAdder::basic(&mut source).add(&mut source);
+fn export_card_with_memory_state(source: &mut Collection, path: &std::path::Path) -> Result<Card> {
+    NoteAdder::basic(source).add(source);
     let card = source.get_first_card();
     source.storage.db.execute(
         r#"update cards set data = '{"s":20.0,"d":6.0}' where id = ?"#,
         [card.id],
     )?;
-    let path = directory.path().join("foreign.apkg");
     source.export_apkg(
-        &path,
+        path,
         ExportAnkiPackageOptions {
             with_scheduling: true,
             ..Default::default()
@@ -265,6 +261,37 @@ fn import_keeps_cards_when_fsrs_repair_fails() -> Result<()> {
         SearchNode::WholeCollection,
         None,
     )?;
+    Ok(source.storage.get_card(card.id)?.unwrap())
+}
+
+#[test]
+fn import_without_fsrs_preserves_the_packages_memory_state() -> Result<()> {
+    let (mut source, directory) = open_fs_test_collection("sm2-source");
+    let (mut target, _target_dir) = open_fs_test_collection("sm2-target");
+    assert!(!target.get_config_bool(BoolKey::Fsrs));
+    let path = directory.path().join("foreign.apkg");
+    let original = export_card_with_memory_state(&mut source, &path)?;
+    target.import_apkg(
+        &path,
+        ImportAnkiPackageOptions {
+            with_scheduling: true,
+            ..Default::default()
+        },
+    )?;
+    let imported = target.storage.get_card(original.id)?.unwrap();
+    assert_eq!(imported.memory_state, original.memory_state);
+    assert_eq!(imported.desired_retention, original.desired_retention);
+    assert_eq!(imported.decay, original.decay);
+    Ok(())
+}
+
+#[test]
+fn import_keeps_cards_when_fsrs_repair_fails() -> Result<()> {
+    let (mut source, directory) = open_fs_test_collection("fsrs-repair-source");
+    let (mut target, _target_dir) = open_fs_test_collection("fsrs-repair-target");
+    target.set_config_bool(BoolKey::Fsrs, true, false)?;
+    let path = directory.path().join("foreign.apkg");
+    let card = export_card_with_memory_state(&mut source, &path)?;
     // The card insert succeeds; only the subsequent local repair fails.
     target.storage.db.execute_batch(
         "create temp trigger reject_repair before update of data on cards
