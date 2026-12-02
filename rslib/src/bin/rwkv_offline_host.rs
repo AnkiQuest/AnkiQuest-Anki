@@ -418,6 +418,7 @@ fn answer_check(
     now: i64,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let before = all_scores(&mut col)?;
+    println!("deck list reviews before the answers: {}", review_total(&mut col, now)?);
     let mut answered: Vec<i64> = before.iter().take(3).map(|(card_id, _)| *card_id).collect();
     // The card answered Good is answered once more: a same-day repeat.
     answered.push(answered[2]);
@@ -441,8 +442,9 @@ fn answer_check(
             now * 1000 + index as i64,
         )?;
     }
+    println!("deck list reviews right after the answers: {}", review_total(&mut col, now)?);
     let pass = instant_pass(&mut col)?;
-    DecksService::deck_tree(&mut col, DeckTreeRequest { now })?;
+    println!("deck list reviews after the instant pass: {}", review_total(&mut col, now)?);
     let incremental = all_scores(&mut col)?;
     std::thread::sleep(std::time::Duration::from_secs(20));
     instant_pass(&mut col)?;
@@ -519,7 +521,7 @@ fn answer_check(
         undo_ms < 2_000,
         "deck list waited for the replay after undo"
     );
-    DecksService::deck_tree(&mut col, DeckTreeRequest { now })?;
+    println!("deck list reviews after the undo's rebuild: {}", review_total(&mut col, now)?);
     report(
         "before the answer vs after its undo",
         &before_answer,
@@ -530,6 +532,12 @@ fn answer_check(
 }
 
 type Col = anki::collection::Collection;
+
+/// The deck list's review counts, top-level decks added up.
+fn review_total(col: &mut Col, now: i64) -> anki::error::Result<u32> {
+    let tree = DecksService::deck_tree(col, DeckTreeRequest { now })?;
+    Ok(tree.children.iter().map(|deck| deck.review_count).sum())
+}
 type Progress = anki_proto::scheduler::RwkvOfflineInstantPassProgress;
 
 /// The prepare call returns while the runtime is still being built on its own
