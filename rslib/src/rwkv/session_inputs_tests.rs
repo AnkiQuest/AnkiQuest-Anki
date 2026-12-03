@@ -199,6 +199,10 @@ fn engine(weights: WeightMap) -> RwkvInference {
 /// replay, the per-review replay and batched queries; its runtime cache
 /// carries the session state and is refused by a model without it.
 #[test]
+#[cfg_attr(
+    not(rwkv_models),
+    ignore = "needs RWKV model files in qt/aqt/rwkv_inference"
+)]
 fn rwkv_session_model_with_zero_columns_matches_its_release_model() {
     let release_weights = WeightMap::load(&model_path()).unwrap();
     assert_eq!(release_weights.card_features().unwrap(), CARD_FEATURES);
@@ -309,6 +313,10 @@ fn write_weights(weights: &WeightMap, path: &std::path::Path) {
 /// session-input flag; no released model key has session inputs, and every
 /// bundled model (weights and architecture.json) has 92 inputs.
 #[test]
+#[cfg_attr(
+    not(rwkv_models),
+    ignore = "needs RWKV model files in qt/aqt/rwkv_inference"
+)]
 fn rwkv_runtime_checks_session_inputs_of_model_keys() {
     let kind = if SMALL_MODEL {
         ModelKind::Sm40

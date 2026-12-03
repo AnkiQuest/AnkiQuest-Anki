@@ -504,6 +504,10 @@ fn format_drift(value: Option<f64>) -> String {
 }
 
 #[test]
+#[cfg_attr(
+    not(rwkv_models),
+    ignore = "needs RWKV model files in qt/aqt/rwkv_inference"
+)]
 fn rwkv_long_card_quick_compact_states_stay_finite() {
     // A few hundred answers in debug: both compact policies, every size, the
     // per-answer and the bulk path; the 1-day Good pattern grows fastest.
@@ -541,6 +545,10 @@ fn rwkv_long_card_quick_compact_states_stay_finite() {
 /// both explicit factor widths. 40 answers take the card past rank 4 (16
 /// answers).
 #[test]
+#[cfg_attr(
+    not(rwkv_models),
+    ignore = "needs RWKV model files in qt/aqt/rwkv_inference"
+)]
 fn rwkv_long_card_live_answers_store_what_a_rebuild_stores() {
     let answers = 40;
     let reviews = inputs("mixed", answers);

@@ -1595,6 +1595,10 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(
+        not(rwkv_models),
+        ignore = "needs RWKV model files in qt/aqt/rwkv_inference"
+    )]
     fn rwkv_runtime_restores_each_model_at_each_precision() {
         for precision in [
             StatePrecision::F32,
@@ -1648,6 +1652,10 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(
+        not(rwkv_models),
+        ignore = "needs RWKV model files in qt/aqt/rwkv_inference"
+    )]
     fn rwkv_runtime_feeds_leak_free_inputs_to_leak_free_models() {
         assert_eq!(ModelKind::parse("sm72").unwrap(), ModelKind::Sm72);
         assert_eq!(ModelKind::parse("sm72e20").unwrap(), ModelKind::Sm72e20);
@@ -1787,6 +1795,10 @@ mod tests {
     /// only on reviews before today's block, needs 1,000 of them, and leaves
     /// the runtime's own grade and time outputs bitwise unchanged.
     #[test]
+    #[cfg_attr(
+        not(rwkv_models),
+        ignore = "needs RWKV model files in qt/aqt/rwkv_inference"
+    )]
     fn rwkv_runtime_answer_time_recalibration_replays_privately() {
         use crate::rwkv::answer_time_recal::answer_time_recal_window;
         use crate::rwkv::answer_time_recal::ANSWER_TIME_RECAL_SHIPPED;
@@ -1900,6 +1912,10 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(
+        not(rwkv_models),
+        ignore = "needs RWKV model files in qt/aqt/rwkv_inference"
+    )]
     fn rwkv_runtime_answer_time_head_is_optional_and_leaves_grades_unchanged() {
         for (model, file, same_day) in [
             (ModelKind::Sm72e25, "sm72e25/weights.f32.bin", false),
@@ -2115,6 +2131,10 @@ mod tests {
     /// and an answer-time head (the time heads for the family (SM117); SM138
     /// for SM130, 346 inputs), at every state precision.
     #[test]
+    #[cfg_attr(
+        not(rwkv_models),
+        ignore = "needs RWKV model files in qt/aqt/rwkv_inference"
+    )]
     fn rwkv_tiny_two_head_models_alone_are_full_models() {
         assert_eq!(ModelKind::Sm130Th.module_layers(), Some([1, 2, 1, 1, 1]));
         assert_eq!(ModelKind::Sm130Io.module_layers(), Some([1, 2, 1, 1, 1]));
@@ -2400,6 +2420,10 @@ mod tests {
     /// two-head model alone and in its size's pair; the explicit policies
     /// keep their width on every size.
     #[test]
+    #[cfg_attr(
+        not(rwkv_models),
+        ignore = "needs RWKV model files in qt/aqt/rwkv_inference"
+    )]
     fn rwkv_runtime_default_lowrank_factor_width_follows_the_model_size() {
         let by_size = StatePrecision::parse("compact_lowrank").unwrap();
         assert_eq!(
@@ -2918,6 +2942,10 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(
+        not(rwkv_models),
+        ignore = "needs RWKV model files in qt/aqt/rwkv_inference"
+    )]
     fn instant_forecast_pulls_future_card_for_daily_minimum() {
         if super::super::SMALL_MODEL {
             check_instant_forecast_pulls_future_card(load(ModelKind::Sm57, StatePrecision::F32));
@@ -3367,6 +3395,10 @@ mod tests {
     /// Small pair runs on the small engine: only Legacy beside SM99, never
     /// a big model beside a small one or SM99 as the release side.
     #[test]
+    #[cfg_attr(
+        not(rwkv_models),
+        ignore = "needs RWKV model files in qt/aqt/rwkv_inference"
+    )]
     fn rwkv_big_pair_accepts_only_the_big_models() {
         assert_eq!(ModelKind::parse("sm99").unwrap(), ModelKind::Sm99);
         assert!(ModelKind::Sm99.instant_only() && ModelKind::Sm99.leak_free_inputs());
@@ -3475,6 +3507,10 @@ mod tests {
     /// Instant-Only model alone) keep their own instant outputs, and the
     /// Tiny pair's curve outputs stay the two-head model's.
     #[test]
+    #[cfg_attr(
+        not(rwkv_models),
+        ignore = "needs RWKV model files in qt/aqt/rwkv_inference"
+    )]
     fn rwkv_tiny_instant_ensemble_runs_only_in_tiny_default_mode() {
         assert_eq!(
             instant_ensemble_weight(ModelKind::Sm130Th, ModelKind::Sm130Io),
@@ -3563,6 +3599,10 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(
+        not(rwkv_models),
+        ignore = "needs RWKV model files in qt/aqt/rwkv_inference"
+    )]
     fn rwkv_big_pair_matches_each_model_alone() {
         for precision in [
             StatePrecision::F32,
@@ -3582,6 +3622,10 @@ mod tests {
     /// The instant-only big model (SM99) alone (Big with RWKV-Instant and no
     /// RWKV-Curve) gives its instant outputs and never a curve output.
     #[test]
+    #[cfg_attr(
+        not(rwkv_models),
+        ignore = "needs RWKV model files in qt/aqt/rwkv_inference"
+    )]
     fn rwkv_big_instant_only_runtime_serves_no_curve() {
         for precision in [
             StatePrecision::F32,
@@ -3601,6 +3645,10 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(
+        not(rwkv_models),
+        ignore = "needs RWKV model files in qt/aqt/rwkv_inference"
+    )]
     fn rwkv_big_pair_state_round_trips() {
         let precision = StatePrecision::CompactCardsInt8;
         check_pair_state_round_trips(|| big_pair(precision), load(ModelKind::Legacy, precision));
@@ -3614,6 +3662,10 @@ mod tests {
     /// restores the cache first), and every undo state of another engine or
     /// pairing.
     #[test]
+    #[cfg_attr(
+        not(rwkv_models),
+        ignore = "needs RWKV model files in qt/aqt/rwkv_inference"
+    )]
     fn rwkv_switching_sizes_never_reuses_another_layout_state() {
         let precision = StatePrecision::CompactCardsInt8;
         let answers = crate::rwkv::precision_tests::reviews(14);
@@ -3730,6 +3782,10 @@ mod tests {
     /// big model (the pair header plus two big states), the stored state the
     /// desktop keeps per card and note.
     #[test]
+    #[cfg_attr(
+        not(rwkv_models),
+        ignore = "needs RWKV model files in qt/aqt/rwkv_inference"
+    )]
     fn rwkv_big_pair_stores_two_big_states_per_card_and_note() {
         let answers = crate::rwkv::precision_tests::reviews(14);
         for precision in [

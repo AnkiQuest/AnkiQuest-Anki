@@ -111,6 +111,7 @@ fn rwkv_state_precision_rejects_removed_full_int4_without_panicking() {
 }
 
 #[test]
+#[cfg_attr(not(rwkv_models), ignore = "needs RWKV model files in qt/aqt/rwkv_inference")]
 fn rwkv_state_precision_mixed_packs_cards_as_int4_and_notes_as_int8() {
     for weights in models() {
         check_mixed_packs_cards_as_int4_and_notes_as_int8(&weights);
@@ -162,6 +163,7 @@ fn check_mixed_packs_cards_as_int4_and_notes_as_int8(weights: &Path) {
 }
 
 #[test]
+#[cfg_attr(not(rwkv_models), ignore = "needs RWKV model files in qt/aqt/rwkv_inference")]
 fn rwkv_state_precision_bulk_matches_answers_across_chunk_boundaries() {
     let reviews = reviews(51);
     for (weights, (precision, shared)) in models()
@@ -201,6 +203,7 @@ fn rwkv_state_precision_bulk_matches_answers_across_chunk_boundaries() {
 }
 
 #[test]
+#[cfg_attr(not(rwkv_models), ignore = "needs RWKV model files in qt/aqt/rwkv_inference")]
 fn rwkv_state_precision_queries_and_undo_read_packed_history() {
     for (weights, (precision, shared)) in models().into_iter().flat_map(|weights| {
         PRECISIONS
@@ -304,6 +307,7 @@ fn rwkv_state_precision_queries_and_undo_read_packed_history() {
 }
 
 #[test]
+#[cfg_attr(not(rwkv_models), ignore = "needs RWKV model files in qt/aqt/rwkv_inference")]
 fn rwkv_state_precision_queue_scoring_reports_invalid_resident_state() {
     for weights in models() {
         check_queue_scoring_reports_invalid_resident_state(&weights);
@@ -367,6 +371,7 @@ fn check_queue_scoring_reports_invalid_resident_state(weights: &Path) {
 }
 
 #[test]
+#[cfg_attr(not(rwkv_models), ignore = "needs RWKV model files in qt/aqt/rwkv_inference")]
 fn rwkv_state_precision_session_checkpoints_and_spills_preserve_continuation() {
     let reviews = reviews(49);
     for (weights, (precision, shared)) in models()
@@ -469,6 +474,7 @@ fn stored_layer_bytes(precision: StatePrecision, channel_mixer: bool) -> usize {
 /// streams, whose states are per deck, preset and collection; at the
 /// default compact int8 format 1,315 B per card and per note.
 #[test]
+#[cfg_attr(not(rwkv_models), ignore = "needs RWKV model files in qt/aqt/rwkv_inference")]
 fn rwkv_state_precision_stored_sizes_of_the_small_and_tiny_models() {
     if !SMALL_MODEL {
         return;
@@ -563,6 +569,10 @@ fn rwkv_state_precision_stored_sizes_of_the_small_and_tiny_models() {
 /// int8 cards: 13,891 / 9,267 B; compact int4 cards: 7,747 / 9,267 B; plain
 /// int4 cards + int8 notes: 9,271 / 10,283 B; int8: 15,415 / 10,283 B.
 #[test]
+#[cfg_attr(
+    not(rwkv_models),
+    ignore = "needs RWKV model files in qt/aqt/rwkv_inference"
+)]
 fn rwkv_state_precision_stored_sizes_of_the_big_model() {
     if SMALL_MODEL {
         return;
@@ -615,6 +625,10 @@ fn rwkv_state_precision_stored_sizes_of_the_big_model() {
 /// layer plan, cards and notes. Int6 factors store `HEAD_SIZE * 3 / 4`
 /// bytes of codes per vector instead of `HEAD_SIZE`, nothing else changes.
 #[test]
+#[cfg_attr(
+    not(rwkv_models),
+    ignore = "needs RWKV model files in qt/aqt/rwkv_inference"
+)]
 fn rwkv_state_precision_lowrank_sizes_grow_with_the_answer_count() {
     let rows = HEADS * HEAD_SIZE * (2 + HEAD_SIZE);
     let block = |rank: usize| 2 + HEADS * 2 * rank * (2 + HEAD_SIZE);
