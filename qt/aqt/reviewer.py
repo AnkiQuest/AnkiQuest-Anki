@@ -290,7 +290,6 @@ class Reviewer:
         return None
 
     def cleanup(self) -> None:
-        self._set_rwkv_queue_progress(False)
         self._review_card_generation = getattr(self, "_review_card_generation", 0) + 1
         gui_hooks.reviewer_will_end()
         if (
@@ -587,7 +586,6 @@ class Reviewer:
             return
 
         self._rwkv_empty_queue_recovery_attempted = False
-        self._set_rwkv_queue_progress(False)
         if self._reps is None:
             self._initWeb()
 
@@ -1158,6 +1156,11 @@ class Reviewer:
             (time.monotonic() - start) * 1000,
         )
 
+        def update_rwkv_after_answer() -> None:
+            aqt.rwkv_scheduler.record_reviewer_answer(self, answered_card, ease)
+            # The next fetch can use the existing queue even if its refresh is skipped.
+            aqt.rwkv_scheduler.refresh_answered_card_queue_score(self, answered_card)
+
         def after_answer(changes: OpChanges) -> None:
             after_answer_start = time.monotonic()
             answered_card_id = self.card.id if self.card else None
@@ -1187,11 +1190,7 @@ class Reviewer:
         answer_card(
             parent=self.mw,
             answer=answer,
-            after_answer=lambda: aqt.rwkv_scheduler.record_reviewer_answer(
-                self,
-                answered_card,
-                ease,
-            ),
+            after_answer=update_rwkv_after_answer,
         ).success(after_answer).run_in_background(initiator=self)
 
     def _after_answering(self, ease: Literal[1, 2, 3, 4]) -> None:
@@ -1262,7 +1261,6 @@ class Reviewer:
                 aqt.rwkv_scheduler.update_reviewer_queue_intervening_reviews(
                     self, self.card
                 )
-            aqt.rwkv_scheduler.refresh_answered_card_queue_score(self, self.card)
             self.nextCard()
         else:
             aqt.rwkv_scheduler.prepare_reviewer_queue_order(self)
@@ -1288,23 +1286,6 @@ class Reviewer:
 
         return v3.top_card().queue == QueuedCards.REVIEW
 
-    def _set_rwkv_queue_progress(self, visible: bool) -> None:
-        bar = getattr(self, "_rwkv_queue_progress", None)
-        if visible and bar is None and (layout := getattr(self.mw, "mainLayout", None)):
-            bar = QProgressBar()
-            bar.setRange(0, 0)
-            bar.setTextVisible(False)
-            label = tr.scheduling_preparing_rwkv_queue()
-            bar.setAccessibleName(label)
-            bar.setToolTip(label)
-            bar.setMaximumHeight(6)
-            layout.addWidget(bar)
-            self._rwkv_queue_progress = bar
-        if bar is not None:
-            if visible:
-                bar.setRange(0, 0)
-            bar.setVisible(visible)
-
     def _prepare_rwkv_queue_order_then_next_card(
         self,
         queued_at: float | None = None,
@@ -1322,7 +1303,6 @@ class Reviewer:
             )
             return
 
-        self._set_rwkv_queue_progress(True)
         if answered_card_id is None:
             answered_card_id = self.card.id if self.card else None
         initial_state = self.state
@@ -1338,7 +1318,6 @@ class Reviewer:
             if not is_current():
                 return
             if installed:
-                self._set_rwkv_queue_progress(False)
                 self.nextCard()
                 if fade_after:
                     self.mw.fade_in_webview()

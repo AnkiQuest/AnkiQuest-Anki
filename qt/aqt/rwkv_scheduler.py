@@ -540,6 +540,7 @@ class RwkvStatsGraphCard:
     reps: int
     lapses: int
     last_review_time: int | None
+    review_queue_step: bool = False
 
     def current_deck_id(self) -> int:
         return self.odid or self.did
@@ -559,6 +560,7 @@ class RwkvStatsGraphCardFields(NamedTuple):
     reps: int
     lapses: int
     last_review_time: int | None
+    review_queue_step: bool = False
 
     def current_deck_id(self) -> int:
         return self.odid or self.did
@@ -5824,9 +5826,16 @@ def refresh_answered_card_queue_score(
 ) -> None:
     """Refresh the answered card's installed RWKV queue score after state changes."""
 
-    deck_id = _current_deck_id(reviewer)
+    # The native queue keeps one score map and can reuse it in a subdeck.
+    deck_id = next(iter(_rwkv_review_queue_score_maps), None)
     card_id = _card_id(card)
     if deck_id is None or card_id is None:
+        return
+    selected_deck_id = _current_deck_id(reviewer)
+    if (
+        selected_deck_id != deck_id
+        and selected_deck_id not in _rwkv_review_deck_scope_key(reviewer, deck_id)
+    ):
         return
 
     existing_scores = _rwkv_review_queue_score_map_for_deck(reviewer, deck_id)
@@ -14331,18 +14340,9 @@ def build_rwkv_state_cache_with_progress(
         def background_progress(
             label: str, value: int | None, maximum: int | None
         ) -> None:
-            # Only a waiting review screen owns this bar. Other screens stay interactive.
             def update() -> None:
                 if signal := getattr(mw, "rwkv_state_progress", None):
                     signal.emit(label, value or 0, maximum or 0)
-                bar = getattr(
-                    getattr(mw, "reviewer", None), "_rwkv_queue_progress", None
-                )
-                if bar is not None and bar.isVisible():
-                    bar.setRange(0, maximum or 0)
-                    if value is not None:
-                        bar.setValue(value)
-                    bar.setToolTip(label)
 
             _run_on_main(mw, update)
 
@@ -28759,7 +28759,11 @@ def _rwkv_card_rows_for_ids(
         rows = all_rows(
             f"""
 select cards.id, cards.nid, did, odid, type, queue, due, odue, ivl, factor, reps, lapses, cards.data,
-       ({_rwkv_history_reset_after_sql("cards")})
+       ({_rwkv_history_reset_after_sql("cards")}),
+       case when type in ({int(CARD_TYPE_LRN)}, {int(CARD_TYPE_RELEARNING)}) and queue = {int(QUEUE_TYPE_REV)} then
+         (odid = 0 and left % 1000 = 0) or
+         (case when json_valid(cards.data) then json_type(cards.data, '$.review_step_secs') = 'integer' end)
+       end as review_queue_step
 from cards
 where cards.id in {ids2str(card_ids)}
 {_rwkv_supported_state_sql_filter() if supported_state_filter else ""}
@@ -28788,6 +28792,7 @@ def _rwkv_supported_state_sql_filter() -> str:
     (type = {int(CARD_TYPE_REV)} and queue in ({int(QUEUE_TYPE_REV)}, {int(QUEUE_TYPE_SUSPENDED)}))
     or (type = {int(CARD_TYPE_LRN)} and queue in ({int(QUEUE_TYPE_LRN)}, {int(QUEUE_TYPE_DAY_LEARN_RELEARN)}))
     or (type = {int(CARD_TYPE_RELEARNING)} and queue in ({int(QUEUE_TYPE_LRN)}, {int(QUEUE_TYPE_DAY_LEARN_RELEARN)}))
+    or review_queue_step
   )
 """
 
@@ -28926,7 +28931,7 @@ group by r.cid
 def _stats_graph_card_fields_from_row(
     row: Sequence[object],
 ) -> RwkvStatsGraphCardFields | None:
-    if len(row) not in (13, 14):
+    if len(row) not in (13, 14, 15):
         return None
 
     (
@@ -28944,7 +28949,7 @@ def _stats_graph_card_fields_from_row(
         lapses,
         data,
     ) = row[:13]
-    reset_after = row[13] if len(row) == 14 else None
+    reset_after = row[13] if len(row) >= 14 else None
     int_values = (
         card_id,
         note_id,
@@ -28976,6 +28981,7 @@ def _stats_graph_card_fields_from_row(
         reps=cast(int, reps),
         lapses=cast(int, lapses),
         last_review_time=_stats_graph_last_review_time(data, reset_after),
+        review_queue_step=len(row) == 15 and bool(row[14]),
     )
 
 
@@ -28998,6 +29004,7 @@ def _stats_graph_card_from_row(row: Sequence[object]) -> RwkvStatsGraphCard | No
         reps=fields.reps,
         lapses=fields.lapses,
         last_review_time=fields.last_review_time,
+        review_queue_step=fields.review_queue_step,
     )
 
 
@@ -29227,7 +29234,7 @@ def _rwkv_state_fields_for_stats_graph_card(
     return _rwkv_state_fields_for_stats_graph_values(
         card_id=card.id,
         card_type=card.type,
-        queue=card.queue,
+        queue=QUEUE_TYPE_LRN if card.review_queue_step else card.queue,
         last_review_time=card.last_review_time,
         timing=timing,
         include_suspended_review=include_suspended_review,
@@ -29247,7 +29254,7 @@ def _rwkv_state_fields_for_stats_graph_fields(
     return _rwkv_state_fields_for_stats_graph_values(
         card_id=fields.id,
         card_type=fields.type,
-        queue=fields.queue,
+        queue=QUEUE_TYPE_LRN if fields.review_queue_step else fields.queue,
         last_review_time=fields.last_review_time,
         timing=timing,
         include_suspended_review=include_suspended_review,

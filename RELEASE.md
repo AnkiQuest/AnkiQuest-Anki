@@ -34,6 +34,89 @@ repeated here unless they materially affect a fork feature.
 
 ## Unreleased
 
+## 26.11b1+fsrs7.build.121 — 2026-12-02
+
+Changes since [build 118](https://github.com/JSchoreels/anki/releases/tag/26.11b1%2Bfsrs7.build.118). This release replaces withdrawn builds 119 and 120.
+
+### User facing changes
+
+#### Fixes
+
+- **RWKV-Instant shows missing learning and relearning cards again.** With no preset steps remaining, cards in the Review queue reappear in Stats and Browser searches and return to the reviewer when their recall estimate reaches the target. Existing cards recover automatically on update.
+- RWKV reviews now advance without the progress bar flashing beneath the answer buttons. Session Preview still shows progress while it prepares review scores.
+- With **Precompute next card** enabled, the reviewer refreshes the answered card's score before choosing another card. A mistyped filtered-deck search now displays Anki's search error.
+- After two devices change the same FSRS card, sync reconciles its memory state from the combined review history and uses the newest review's schedule when needed.
+- The Tiny model displays answer predictions about 11% faster with identical results.
+
+#### New Features
+
+- **Session Preview** shows each card's RWKV and FSRS recall estimates, orders cards using fresh RWKV-Instant scores, and labels due dates that Instant ignores.
+- **Campaign uploads exclude card text and media.** Each upload has a separate, optional consent checkbox for including review history in a public dataset. Monthly donors can change future sharing in Preferences → Syncing and find their campaign ID there to request withdrawal of previous contributions.
+
+<details>
+<summary><strong>Technical details</strong></summary>
+
+- The native and Python RWKV scoring paths recognize generated steps in the home Review queue even when the saved step duration is missing. In a reproduction, RWKV Stats counted all 83 learning and relearning cards, up from 34, and the reviewer offered all 48 previously missing cards below target. Scoring uses the existing card data without a collection migration.
+- The reviewer still waits for fresh scores when the next card depends on them. The background task continues to send progress updates to Session Preview in Deck Options.
+- Configured steps continue to follow their timers. Instant uses the current recall estimate and desired retention for generated steps. The native feature builder also supports six session inputs for compatible model weights.
+- Normal sync replays conflicting FSRS cards after downloading all reviews. The newest rating can supply the schedule for a review card. Cards on RWKV presets keep the synced state.
+- Campaign exports clear note fields, sort data, checksums and card templates, replace note GUIDs, and identify the submitting build. Each upload carries consent version `dx-consent-v4` to the campaign service. Updated sharing choices can trigger the next monthly upload even without new reviews.
+
+</details>
+
+## 26.11b1+fsrs7.build.120 — 2026-12-02
+
+Changes since [build 119](https://github.com/JSchoreels/anki/releases/tag/26.11b1%2Bfsrs7.build.119). Based on Anki 26.11b1.
+
+### User facing changes
+
+#### New Features
+
+- **Campaign uploads no longer include card text.** Note fields and card layouts are always left out, so only review history and scheduling data are shared; **Support → Sharing preferences** now only asks which decks and note types to include.
+- **Optional public sharing of campaign data.** An unticked checkbox in the campaign invitation lets you allow your review history and scheduling structure to be published in a public dataset under the MIT License; without it, uploads are used for training only. The published copy follows the campaign’s revlog-only rules: no card or field text, no deck, preset, note type, field or template names, and no media. Each upload carries its own answer: leaving the box unticked keeps that upload out of the public dataset without changing earlier uploads. Monthly donors can change it in Preferences → Syncing, which shows the full consent text. To withdraw uploads you already allowed, DM the campaign with your campaign ID, shown in the invitation and in Preferences. Ticks from earlier development builds don’t carry over.
+
+#### Fixes
+
+- **Campaign uploads share less.** They never attach `.netrc` logins. Changed sharing choices are uploaded the next month even without new reviews, and a due monthly upload waits for the deck list instead of being skipped.
+- **Precomputed reviews no longer repeat a card on its old score.** With **Precompute next card** on, RWKV-Instant updates the answered card's score before choosing the next card, so a delayed background refresh cannot bring it back using its pre-answer retrievability.
+- **FSRS memory states stay consistent across devices after sync.** When two devices change the same card, sync rebuilds its FSRS memory state from the combined review history, and the card keeps the interval and due date of its newest answer. Cards using RWKV are left as synced.
+
+<details>
+<summary><strong>Technical details</strong></summary>
+
+- **FSRS sync reconciliation:** normal sync flags locally modified cards whose downloaded row differs in S90, difficulty, desired retention, decay, last review time or schedule (stripped FSRS-7 traces alone do not count), and records cards that received a new rating review. After the whole download, before the FSRS-7 trace repair and the upload, each flagged card's merged review log is replayed with its resolved preset, and changed rows are saved as pending with a modification time newer than the merged row, so the result uploads in the same sync. Review cards take the interval recorded in the newest rating entry when they received a new rating review, or when the merged row's last review time is older than that entry (the winning device had not seen it). Suspended and (re)learning cards, and cards rescheduled or forgotten after that answer, keep their schedule. Dynamic DR presets keep the card's desired retention. RWKV presets, cards without review history and the server are skipped; a computation error logs a warning and the sync completes without reconciling. This replaces the earlier rule that sync keeps the winning card row exactly.
+- **Campaign uploads:** every note field, sort field and checksum is blanked, and every card template, style sheet and LaTeX header is cleared in the uploaded copy; note type, field and template names are kept. Field and template choices saved by earlier builds are ignored, and the export request now takes only note type IDs (`ExportCampaignPackageRequest.notetype_ids`). Each upload sends `X-Campaign-Public-Sharing` (`yes`/`no`) and `X-Campaign-Consent-Text` (the version of the consent wording, now `dx-consent-v4`, whether the box is ticked or not) to the campaign service only; Dropbox never receives them.
+
+</details>
+
+## 26.11b1+fsrs7.build.119 — 2026-12-02
+
+Changes since [build 118](https://github.com/JSchoreels/anki/releases/tag/26.11b1%2Bfsrs7.build.118). Based on Anki 26.11b1.
+
+### User facing changes
+
+#### New Features
+
+- **Session Preview shows recall estimates.** Each card lists its RWKV and FSRS recall estimate, and is labelled **Due** or **Due (ignored)** when RWKV-Instant ignores its due date.
+- **Session Preview waits for fresh RWKV-Instant scores** before ordering, so its order matches the reviewer. Generated repeat timers no longer delay a card.
+- **Data campaign:** the exported copy gets new note GUIDs and a recomputed sort cache, and automatic uploads and monthly reminders are described more clearly.
+
+#### Fixes
+
+- **Clear message for a mistyped filtered-deck search.** `is:rwkv:r<0.95` (instead of `prop:rwkv:r<0.95`) now shows Anki's "Invalid search" message instead of an RWKV preparation error.
+- **Faster answer predictions with Tiny.** The model step that runs each time a card is shown is about 11% faster, with identical results. Thanks to @7huig (#35).
+
+<details>
+<summary>Technical details</summary>
+
+- **Tiny two-head display path:** the per-show model block is about 10.75% faster (411.6 µs → 368.6 µs on a laptop CPU) by hoisting constants of the answer curves and skipping unused next-state work in the four answer lanes. Results are bit-identical (verified on the real SM130 curves); the state-cache format is unchanged. Contributed by [@7huig](https://github.com/7huig) in [#35](https://github.com/JSchoreels/anki/pull/35).
+- **Campaign uploads:** requests now identify the Anki-RWKV build in their headers, and the export replaces note GUIDs and recomputes the sort cache.
+- **RWKV session inputs (SM179):** the Rust feature builder supports models trained with six session inputs (gap since the previous answer, reviews in the last 10 and 60 minutes, minutes and position in the session, the session's recent Again share), which take 98 inputs instead of 92. The width is read from the weights and must match the model key; no bundled model uses it, so nothing changes for current models. Parity with the training code on synthetic histories: counts exact, inputs within 2.4e-7. See [the report](https://github.com/JSchoreels/anki/blob/main/docs/rwkv-session-inputs-2026-11-30.MD).
+
+</details>
+
+## 26.11b1+fsrs7.build.118 — 2026-11-28
+
 Changes since [build 115](https://github.com/JSchoreels/anki/releases/tag/26.09.4%2Bfsrs7.build.115). The application version is now `26.11b1+fsrs7`.
 
 **Good to know before updating**
@@ -49,7 +132,7 @@ Changes since [build 115](https://github.com/JSchoreels/anki/releases/tag/26.09.
 
 **Deck Options and study**
 
-- **Preview today's study session in Deck Options.** See which cards the selected deck will show, in what order, and which daily limit postponed the others. Each card names its recall estimates (RWKV, FSRS) and says when the due date is ignored. You can also try your settings on example decks. Learning and Reviews now group related controls together.
+- **Preview today's study session in Deck Options.** See which cards the selected deck will show, in what order, and which daily limit postponed the others. You can also try your settings on example decks. Learning and Reviews now group related controls together.
 - **Study suspended cards under your new-card limit.** Choose Suspended before New, New before Suspended, or a mix (Learning, or Daily Limits in Classic view). Answering a suspended card unsuspends it and keeps its schedule.
 - **Order new cards by a note field**, ascending or descending. Numbers sort by value.
 - **Set Easy Days in 25% steps** for each weekday.
@@ -65,19 +148,16 @@ Changes since [build 115](https://github.com/JSchoreels/anki/releases/tag/26.09.
 
 **Data campaign and support**
 
-- **Contribute to the Anki-RWKV data campaign.** Choose which decks, note types, fields and card layouts to include in **Support → Sharing preferences**. Tags, deck and preset names, add-on data, and media are always excluded. Manual uploads show a progress dialog with a Cancel button, and a monthly reminder lets you review your choices before sharing again. Automatic monthly uploads use your saved choices without asking for confirmation. Turn them off in Support or Preferences → Syncing.
+- **Contribute to the Anki-RWKV data campaign.** A startup invitation lets you upload a media-free copy of your collection once, or every month. In **Sharing preferences** (Support menu) you choose which decks, note types, fields and card layouts to share; tags, deck and preset names and add-on data are never sent. A progress dialog with a Cancel button follows each upload. Turn monthly uploads off in Support or Preferences → Syncing.
 - **Export logs from the Help menu.** **Export Execution Log…** saves recent Anki output; **Post Logs on GitHub Issues…** lets you review the log, then opens a GitHub issue draft with the file ready to attach. Passwords, tokens, email addresses and your folder names are masked. Card text, deck names, file names and add-on output are not, and GitHub issues are public.
 
 #### Fixes
 
-- **RWKV-Instant waits for fresh scores by default.** The reviewer and Session Preview show progress while scores load in the background. Only custom learning or relearning steps and Instant’s repeat controls can delay a repeat.
 - **RWKV state is more robust.** It no longer breaks on cards with thousands of reviews or crashes on negative answer times (for example after a past clock change). It also refreshes after an AnkiConnect sync ([#30](https://github.com/JSchoreels/anki/issues/30)).
 - **Anki stays usable during add-on forecasts.** The "Recovering RWKV state..." dialog no longer blocks Anki while an add-on such as Search Stats Extended runs a forecast, and an interrupted forecast shows a readable message.
 - **RWKV counts you can trust.** When RWKV-Instant counts cannot be computed, the deck list shows `?` (the tooltip gives the due-date count) instead of a wrong number, and `…` while it is still working. Counts stay consistent when you return from the reviewer, and `is:rwkv:due` searches use scores computed for that search.
 - **Better next-card choice.** With **Precompute next card** off, the next card uses the latest RWKV-Instant scores for every sort order, and the lowest-retrievability card is found more reliably. Learning cards that are due now are no longer skipped when reviews are sorted by retrievability.
 - **Short delays stay in the Review queue.** With **Skip learning and relearning queues with FSRS/RWKV**, your learning steps still apply, and intervals under a day become due in Review.
-- **Clear message for a mistyped filtered-deck search.** A filter such as `is:rwkv:r<0.95` (instead of `prop:rwkv:r<0.95`) now shows Anki's "Invalid search" message instead of an RWKV preparation error.
-- **Session Preview matches the reviewer with RWKV-Instant.** It now orders RWKV-Instant reviews like the reviewer, even before you open the review screen.
 - **Faster RWKV.** State rebuilds are about 10–20% faster (for example Big 17.7 s → 13.9 s on an M1 Max), and startup no longer slows down when an add-on stores a large config value (1.8 s → 0.03 s, [#31](https://github.com/JSchoreels/anki/issues/31)).
 - **FSRS-7 edge cases.** Optimize All keeps saved parameters when a preset's search fails, and Check Database points out an invalid review-history cutoff. Imports recalculate memory state when needed. Repairing a damaged card keeps its schedule and history, and the collection still opens if the memory-state migration fails. Answer buttons keep their interval order, and the Stability shown matches the saved card. Card Info, recall searches, graphs and workload simulations handle missing review times, missing presets and the full FSRS-7 memory state.
 - **Campaign uploads start faster** on slow networks (30 s → 0.3 s to connect on an affected connection), and the invitation appears sooner at startup.
@@ -118,8 +198,7 @@ Changes since [build 115](https://github.com/JSchoreels/anki/releases/tag/26.09.
 - **Deck-list counts:** a failure in one deck no longer stops the others, stale results are retried twice, and `…` retries automatically. The deck list waits for the reviewer's background queue refresh before counting reviews due before daily limits. A busy scorer preserves installed queue scores, and the deck overview's callbacks respect navigation into study.
 - **Next-card choice:** with ascending R and approximate RWKV-Instant updates, Anki also rechecks cards just outside the previous leaders. In a 351-decision backtest, the default 512-card update matched the full rescore 351 times, up from 348; at 64 cards, 263 times, up from 211. The workload forecast follows the same rule.
 - **Performance:** on a collection with 226,546 reviews, the Small model pair rebuilt in 7.1 s instead of 8.7 s. On a 10-core M1 Max, native rebuilds of 205,785 synthetic reviews fell from 17.67 to 13.87 s (Big), 5.24 to 4.50 s (Small) and 3.06 to 2.73 s (Tiny). Single-thread replay of 24-review cards went from 14,630 to 15,047 reviews/s on Small (+2.9%) and 27,090 to 28,170 on Tiny (+4.0%). A full-queue refresh of 7,533 RWKV-Instant cards took 153 ms instead of 163 ms. In a 66,000-card collection with a 200 KB add-on config value, the reset-boundary lookup took 0.03 s instead of 1.8 s.
-- **Data campaign uploads:** collections over 150 MB upload in chunks through the campaign's Cloudflare service, and interrupted chunks are resent automatically. The dialog follows an upload until Dropbox confirms receipt. Each snapshot has a UTC timestamp and a random collection ID that syncs across devices. **Later** reminds you after a day, **Don't remind me** opts the profile out, and after a confirmed donation Anki waits a month before asking again. Monthly uploads run at the first eligible profile startup, skip a month with no new reviews, and report a failure only after three attempts in a row fail. Newly added decks, note types, fields and templates stay unchecked until selected; deck descriptions and filtered-deck searches are also left out. If the first server address is slow to connect, Anki tries the next after 250 ms (HTTPS setup 0.33 s instead of 30.4 s on an affected connection). The campaign details are fetched while the profile opens. Upload requests to the campaign service carry `X-Campaign-Client: anki-rwkv` and `X-Campaign-Client-Version` (version and build hash) so uploads can be traced to a build; Dropbox never receives these headers.
-- **RWKV session inputs (SM179):** the Rust feature builder supports models trained with six session inputs (gap since the previous answer, reviews in the last 10 and 60 minutes, minutes and position in the session, the session's recent Again share), which take 98 inputs instead of 92. The width is read from the weights and must match the model key; no bundled model uses it, so nothing changes for current models. Parity with the training code on synthetic histories: counts exact, inputs within 2.4e-7. See [the report](https://github.com/JSchoreels/anki/blob/main/docs/rwkv-session-inputs-2026-11-30.MD).
+- **Data campaign uploads:** collections over 150 MB upload in chunks through the campaign's Cloudflare service, and interrupted chunks are resent automatically. The dialog follows an upload until Dropbox confirms receipt. Each snapshot has a UTC timestamp and a random collection ID that syncs across devices. **Later** reminds you after a day, **Don't remind me** opts the profile out, and after a confirmed donation Anki waits a month before asking again. Monthly uploads run at the first eligible profile startup, skip a month with no new reviews, and report a failure only after three attempts in a row fail. Newly added decks, note types, fields and templates stay unchecked until selected; deck descriptions and filtered-deck searches are also left out. If the first server address is slow to connect, Anki tries the next after 250 ms (HTTPS setup 0.33 s instead of 30.4 s on an affected connection). The campaign details are fetched while the profile opens.
 - **Log redaction:** Anki masks recognizable passwords, tokens, cookies, signed-URL parameters and email addresses before writing its Python logs, including inside escaped JSON, and applies the same redaction to older logs when exporting. Exported and attached logs replace the home folder with `~`, and the Anki data folder, profile names and other accounts' home folders with placeholders. The attachment folder is removed an hour later, at the next start or at the next attachment. New add-on log files can only be read by the user's account.
 - **Other fixes:** recall searches score the cards selected by the rest of the query, and the no-review workload estimate uses both FSRS-7 memory components and each card's last review time. Recall searches, graphs and ordering use the Default preset when a card's home deck or preset is missing, and the Browser keeps other columns readable when it cannot calculate retrievability. Card Info and batch memory metrics use the latest rated scheduling review when the saved review time is missing. Workload simulations start existing FSRS-7 cards at their full memory state's 90% recall interval. FSRS-7 repair clears only the memory estimate of a card with no usable stability or history, skips unrelated legacy decks and includes cards routed to FSRS-7 by add-on rules.
 
@@ -130,6 +209,8 @@ The RWKV model selector and the released model family, for context:
 <img width="1586" height="588" alt="Comparison of the released RWKV model family" src="https://github.com/user-attachments/assets/5a1cca44-8b2c-48f2-9723-9af50eecf9b8" />
 
 </details>
+
+**Full Changelog**: https://github.com/JSchoreels/anki/compare/26.09.4+fsrs7.build.115...26.11b1+fsrs7.build.118
 
 ## 26.09.4+fsrs7.build.115 — 2026-11-14
 

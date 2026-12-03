@@ -27,6 +27,7 @@ import pytest
 
 import anki.collection  # Initialize collection before the cards/decks import cycle.
 from anki import cards_pb2, collection_pb2, deck_config_pb2, scheduler_pb2
+from anki.consts import CARD_TYPE_LRN, CARD_TYPE_RELEARNING, QUEUE_TYPE_REV, CardType
 from anki.decks import DeckId, FilteredDeckConfig
 from anki.scheduler.v3 import SchedulingState, SchedulingStates
 from aqt import rwkv_answer_time, rwkv_scheduler
@@ -7169,6 +7170,64 @@ def test_rwkv_stats_graph_learning_input_uses_calendar_elapsed_days(
     assert review_input.current_normal_state_kind == "learning"
     assert review_input.current_elapsed_days == 1
     assert review_input.current_elapsed_seconds == 4_000
+
+
+@pytest.mark.parametrize(
+    ("card_type", "remaining_steps", "filtered", "timer", "phase"),
+    [
+        (CARD_TYPE_LRN, 0, False, None, "learning"),
+        (CARD_TYPE_RELEARNING, 0, False, None, "relearning"),
+        (CARD_TYPE_LRN, 1, False, 600, "learning"),
+        (CARD_TYPE_RELEARNING, 1, False, None, None),
+        (CARD_TYPE_LRN, 0, True, None, None),
+    ],
+)
+def test_rwkv_scores_review_queue_steps(
+    tmp_path: Path,
+    card_type: CardType,
+    remaining_steps: int,
+    filtered: bool,
+    timer: int | None,
+    phase: str | None,
+) -> None:
+    col = anki.collection.Collection(str(tmp_path / "collection.anki2"))
+    try:
+        note = col.new_note(col.models.current())
+        note["Front"] = "Review queue step"
+        col.add_note(note, DeckId(1))
+        card = note.cards()[0]
+        card.type = card_type
+        card.queue = QUEUE_TYPE_REV
+        card.left = remaining_steps
+        if filtered:
+            card.odid = card.did
+            card.did = col.decks.new_filtered("Preview")
+        card.last_review_time = int(time.time()) - 86_400
+        card.review_step_secs = timer
+        col.update_card(card)
+        expected = [phase] if phase else []
+
+        native = col._backend.rwkv_review_input_rows_for_search(
+            search=f"cid:{card.id}",
+            include_suspended_review=False,
+            include_disabled_decks=True,
+            include_new_cards=False,
+            include_comparison_data=False,
+        )
+        assert [row.current_normal_state_kind for row in native.rows] == expected
+
+        reviewer = SimpleNamespace(mw=SimpleNamespace(col=col))
+        cards = rwkv_scheduler._rwkv_cards_for_ids(
+            reviewer, [card.id], reason="stats graph", supported_state_filter=True
+        )
+        assert [
+            rwkv_scheduler._rwkv_state_fields_for_stats_graph_card(
+                row, col._backend.sched_timing_today(), include_suspended_review=False
+            )[1]
+            for row in cards
+        ] == expected
+    finally:
+        col.close()
 
 
 def test_rwkv_stats_graph_review_input_uses_card_creation_elapsed_by_default() -> None:
@@ -18513,10 +18572,17 @@ def test_prepare_reviewer_queue_order_skips_when_instant_order_disabled() -> Non
     assert rpc.calls[0]["scores"] == []
 
 
-def test_refresh_answered_card_queue_score_replaces_stale_score() -> None:
+@pytest.mark.parametrize(
+    ("study_deck", "post_answer_r"),
+    [(100, 0.95), (101, 0.95), (100, 0.55), (100, None)],
+)
+def test_refresh_answered_card_queue_score_replaces_or_removes_stale_score(
+    study_deck: int,
+    post_answer_r: float | None,
+) -> None:
     class Backend:
         def __init__(self) -> None:
-            self.retrievability_by_card_id = {1: 0.20, 2: 0.40}
+            self.retrievability_by_card_id: dict[int, float | None] = {1: 0.20, 2: 0.40}
 
         def predict_review(
             self,
@@ -18539,8 +18605,10 @@ def test_refresh_answered_card_queue_score_replaces_stale_score() -> None:
     )
     previous_backend = set_reviewer_backend(backend)
     try:
+        reviewer.cards[1].did = 101
         prepare_reviewer_queue_order(reviewer)
-        backend.retrievability_by_card_id[1] = 0.95
+        reviewer.mw.col.decks.get_current_id = lambda: study_deck
+        backend.retrievability_by_card_id[1] = post_answer_r
         rwkv_scheduler.refresh_answered_card_queue_score(reviewer, reviewer.cards[1])
     finally:
         set_reviewer_backend(previous_backend)
@@ -18550,11 +18618,10 @@ def test_refresh_answered_card_queue_score_replaces_stale_score() -> None:
     patch = rpc.patch_calls[0]
     assert patch.deck_id == 100
     assert patch.card_id == 1
-    assert patch.score.retrievability == pytest.approx(0.95)
-    assert rpc.active_scores == {
-        1: pytest.approx(0.95),
-        2: pytest.approx(0.40),
-    }
+    expected_scores = {2: 0.40}
+    if post_answer_r is not None:
+        expected_scores[1] = post_answer_r
+    assert rpc.active_scores == pytest.approx(expected_scores)
 
 
 def test_answered_card_queue_score_patch_can_remove_score() -> None:

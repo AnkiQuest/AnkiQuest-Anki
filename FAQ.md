@@ -131,8 +131,8 @@ and [queue refresh behavior](docs/rwkv.MD).
 ### Can I donate my review history for research?
 
 Yes. We’re building a community dataset of Anki review histories to train and
-release future RWKV models. We’ll publish the dataset under the
-[MIT License](https://opensource.org/license/mit).
+release future RWKV models. Donations are used only for training unless you
+allow public sharing (see below).
 If you’d like to contribute, you can upload a collection or a single deck
 through the [Dropbox file request](https://www.dropbox.com/request/hfrfyf6vnsapkxnfpobe).
 
@@ -140,14 +140,15 @@ For an in-app contribution, open **Support → Sharing preferences**. Choose
 the home decks and note types to include. A card and its history must match
 both selections. Each subdeck has its own checkbox, and cards in filtered
 decks use their home deck. **Reviews included** shows how many graded reviews
-match as you change either selection. Choose which field values and card
-template layouts to include for each selected note type.
-All fields start selected, and the invitation shows what is currently
-selected. **Exclude all note fields** lets you contribute review history
-without note text. Tags, deck and preset names, deck descriptions, and media
-files are always left out. Save your choices, then choose **Support → Upload
+match as you change either selection, and the invitation shows what is
+currently selected. Uploads contain review history and scheduling data only:
+note fields (card text), card layouts, tags, deck and preset names, deck
+descriptions, and media files are always left out. Note type, field and card
+template names are kept. Save your choices, then choose **Support → Upload
 my collection**. Manual and monthly campaign uploads use the same settings for
-this profile.
+this profile. The invitation also has an unticked **Also publish my review
+history in a public dataset** checkbox; monthly donors can change it in
+**Preferences → Syncing**.
 
 To prepare a file yourself for the Dropbox request, open **File → Export**.
 
@@ -171,16 +172,19 @@ Source: [Q7](#q7--donating-review-history).
 
 ### Will the donated review dataset be made public?
 
-Yes. Publishing the dataset for anyone to use in spaced-repetition research,
-including to train and validate other models, is a core goal of the campaign.
-We’ll release it in stages under the [MIT License](https://opensource.org/license/mit),
-starting with anonymized review logs once we’re confident they protect
-contributors’ privacy.
+Only with your permission. Uploads are used to train models, and only uploads
+whose donor ticked **Also publish my review history in a public dataset** may
+be published, under the [MIT License](https://opensource.org/license/mit), for
+anyone to use in spaced-repetition research, including to train and validate
+other models. All other uploads are used for training only and never shared.
 
-We also want to share richer data, including donated card text where possible.
-We’ll release that material only after checking for private information and
-copyright concerns, and confirming how contributors can request removal from
-future releases.
+The published copy holds review history and scheduling structure only: no card
+or field text, tags, names of decks, presets, note types, fields or templates,
+and no media. Published releases are permanent. Your answer applies to each
+upload: leaving the box unticked keeps that upload out of the public dataset
+and doesn’t change your earlier uploads. To withdraw uploads you already
+allowed, DM **@SoundJona** on Discord with your campaign ID: they are then left
+out of future releases, but copies already downloaded can’t be recalled.
 
 Source: [Q9](#q9--public-release-of-the-donated-dataset).
 
