@@ -43,6 +43,11 @@ export function scheduler(config: DeckConfig_Config): Scheduler {
     return config.rwkvReviewInstantOrderEnabled ? "rwkv-instant" : dueDateScheduler(config);
 }
 
+/** Whether a preset schedules with RWKV, whose model optimizing leaves untrained. */
+export function usesRwkv(config: DeckConfig_Config): boolean {
+    return scheduler(config).startsWith("rwkv-");
+}
+
 export function schedulerCardOrder(config: DeckConfig_Config): SchedulerCard[] {
     const review = scheduler(config);
     const selected = review === "rwkv-instant" ? [review, dueDateScheduler(config)] : [review];

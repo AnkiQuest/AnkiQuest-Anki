@@ -32,6 +32,7 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
         type ValueTab,
         withSelectedFsrsParams,
     } from "./lib";
+    import { usesRwkv } from "./scheduler-choice";
     import SchedulerHelp from "./SchedulerHelp.svelte";
     import Warning from "./Warning.svelte";
     import ParamsInputRow from "./ParamsInputRow.svelte";
@@ -129,6 +130,13 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
 
     $: lastOptimizationWarning =
         $daysSinceLastOptimization > 30 ? tr.deckConfigTimeToOptimize() : "";
+    // RWKV presets get only their FSRS fallback optimized; say so where optimizing starts.
+    $: rwkvOptimizeCurrent = usesRwkv($config)
+        ? tr.deckConfigRwkvOptimizeCurrent()
+        : "";
+    $: rwkvOptimizeAll = state.anyPresetUsesRwkv($config)
+        ? tr.deckConfigRwkvOptimizeAll()
+        : "";
     let desiredRetentionEverFocused = false;
     let optimized = false;
     const initialParams = [...selectedFsrsParams($config)];
@@ -1506,6 +1514,8 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
 
             <Warning warning={newCardIntervalsError} className={"alert-warning"} />
             <Warning warning={outdatedFsrs7ParamsWarning} className="alert-warning" />
+            <Warning warning={rwkvOptimizeCurrent} className="alert-info" />
+            <Warning warning={rwkvOptimizeAll} className="alert-info" />
 
             <div class="ms-1 me-1">
                 <button

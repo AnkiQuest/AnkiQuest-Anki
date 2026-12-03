@@ -26,6 +26,7 @@ import type { DynamicSvelteComponent } from "#lib/sveltelib/dynamicComponent.js"
 
 import { type ScheduleCopyOptions, withCopiedSchedule, withCopiedScheduleAuxData } from "./apply-schedule";
 import { fsrsParamDiagnostics } from "./fsrs-param-diagnostics";
+import { usesRwkv } from "./scheduler-choice";
 
 export type DeckOptionsId = bigint;
 
@@ -465,6 +466,15 @@ export class DeckOptionsState {
             reviewFuzzFactorMid: get(this.reviewFuzzFactorMid),
             reviewFuzzFactorLong: get(this.reviewFuzzFactorLong),
         };
+    }
+
+    /** Whether the current preset, as edited, or any other preset schedules with RWKV. */
+    anyPresetUsesRwkv(current: DeckConfig_Config): boolean {
+        return usesRwkv(current)
+            || this.configs.some((entry, idx) =>
+                idx !== this.selectedIdx && entry.config.config !== undefined
+                && usesRwkv(entry.config.config)
+            );
     }
 
     presetAssignmentsChanged(): boolean {
