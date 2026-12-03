@@ -54,6 +54,15 @@ jobs:
           fetch-depth: 0
           filter: blob:none
 
+      - name: Check for unresolved scheduler patches
+        run: |
+          patches=$(git ls-files -- '.ankiquest/source-ports/*.patch')
+          if [[ -n "$patches" ]]; then
+            echo "::error::Apply or resolve each scheduler change and remove its temporary patch before merging."
+            printf '%s\n' "$patches"
+            exit 1
+          fi
+
       - name: Check for RWKV runtime changes
         id: rwkv-changes
         uses: tj-actions/changed-files@9426d40962ed5378910ee2e21d5f8c6fcbf2dd96 #v47.0.6
