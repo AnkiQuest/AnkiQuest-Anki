@@ -1753,7 +1753,7 @@ pub(crate) mod test {
     }
 
     #[test]
-    fn rwkv_instant_failure_obeys_same_day_and_lapse_settings() -> Result<()> {
+    fn rwkv_instant_lapse_ignores_model_delays_and_preserves_leech_handling() -> Result<()> {
         for allow_same_day in [false, true] {
             let mut col = Collection::new();
             col.set_config_bool(BoolKey::Fsrs, true, false)?;
@@ -1799,33 +1799,30 @@ pub(crate) mod test {
                 DeckId(1),
                 std::collections::HashMap::from([(card_id, 0.1)]),
             )?;
+            assert_eq!(col.answer_again().card_id, card_id);
+            let card = col.storage.get_card(card_id)?.unwrap();
+            assert_eq!(card.queue, CardQueue::Review);
+            assert_eq!(card.lapses, 1);
+            assert_eq!(col.storage.get_revlog_entries_for_card(card_id)?.len(), 2);
             if allow_same_day {
-                assert_eq!(col.answer_again().card_id, card_id);
-                let mut card = col.storage.get_card(card_id)?.unwrap();
                 assert_eq!(card.ctype, CardType::Relearn);
-                assert_eq!(card.queue, CardQueue::Review);
-                assert_eq!(card.lapses, 1);
-                assert_eq!(col.storage.get_revlog_entries_for_card(card_id)?.len(), 2);
-
-                col.set_rwkv_review_queue_scores(
-                    DeckId(1),
-                    std::collections::HashMap::from([(card_id, 0.1)]),
-                )?;
-                assert!(col.get_next_card()?.is_none());
-                let delay = card.review_step_secs.unwrap();
-                card.last_review_time = Some(TimestampSecs::now().adding_secs(-i64::from(delay)));
-                col.storage.update_card(&card)?;
-                col.clear_study_queues();
-                col.set_rwkv_review_queue_scores(
-                    DeckId(1),
-                    std::collections::HashMap::from([(card_id, 0.99)]),
-                )?;
-                let ready = col.get_next_card()?.unwrap();
-                assert_eq!(ready.card.id, card_id);
-                assert_eq!(ready.card.queue, CardQueue::Review);
-            } else {
-                assert!(col.get_next_card()?.is_none());
+                assert!(card.review_step_secs.is_some());
+                assert_eq!(card.remaining_steps(), 0);
             }
+            col.set_rwkv_review_queue_scores(
+                DeckId(1),
+                std::collections::HashMap::from([(card_id, 0.1)]),
+            )?;
+            assert_eq!(col.get_next_card()?.unwrap().card.id, card_id);
+            // kuma3: the card on screen stays first through a rescore
+            // (shown_card_stays_first_through_rwkv_rebuilds_and_undo); the
+            // fork's check is about a card that is not on screen
+            col.state.shown_card = None;
+            col.set_rwkv_review_queue_scores(
+                DeckId(1),
+                std::collections::HashMap::from([(card_id, 0.99)]),
+            )?;
+            assert!(col.get_next_card()?.is_none());
         }
         Ok(())
     }

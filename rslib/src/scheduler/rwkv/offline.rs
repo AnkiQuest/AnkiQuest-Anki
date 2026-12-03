@@ -700,6 +700,7 @@ fn answered_input(review: &Review) -> ReviewInput {
         current_elapsed_seconds: Some(review.elapsed_seconds),
         target_retentions: [None; 4],
         enforce_grade_order: true,
+        show_millis: None,
     }
 }
 
@@ -797,6 +798,7 @@ fn query_input(row: &Row) -> ReviewInput {
         current_elapsed_seconds: row.current_elapsed_seconds.map(i64::from),
         target_retentions: [Some(target); 4],
         enforce_grade_order: row.enforce_grade_order.unwrap_or(true),
+        show_millis: None,
     }
 }
 

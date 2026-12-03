@@ -134,6 +134,7 @@ fn answers() -> Vec<ReviewInput> {
                 current_elapsed_seconds: Some(elapsed_days * 86_400 + (next() % 600) as i64),
                 target_retentions: [Some(0.9); 4],
                 enforce_grade_order: true,
+                show_millis: None,
             });
         }
     }
@@ -157,6 +158,7 @@ fn queries() -> Vec<ReviewInput> {
             current_elapsed_seconds: Some(3 * 86_400),
             target_retentions: [Some(0.9); 4],
             enforce_grade_order: true,
+            show_millis: None,
         })
         .collect()
 }
