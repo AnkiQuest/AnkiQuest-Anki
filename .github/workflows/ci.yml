@@ -52,6 +52,15 @@ jobs:
           fetch-depth: 0
           filter: blob:none
 
+      - name: Check for unresolved scheduler patches
+        run: |
+          patches=$(git ls-files -- '.ankiquest/source-ports/*.patch')
+          if [[ -n "$patches" ]]; then
+            echo "::error::Apply or resolve each scheduler change and remove its temporary patch before merging."
+            printf '%s\n' "$patches"
+            exit 1
+          fi
+
       - name: Install Rust toolchain
         uses: actions-rust-lang/setup-rust-toolchain@a188e68d0fd2bd36ad51dccb2b07ba6e75105f30 #v2.0.1
 
