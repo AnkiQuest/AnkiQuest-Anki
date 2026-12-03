@@ -141,13 +141,13 @@ message CardStatsResponse {
   optional string original_deck = 22;
   optional float desired_retention = 23;
   repeated float fsrs_params = 24;
-  repeated CardInfoRow extra_rows = 25;
+  bool fsrs_enabled = 25;
+  // Fork fields take numbers after upstream's.
+  repeated CardInfoRow extra_rows = 26;
   // Desktop diagnostics may be temporarily busy or waiting for state recovery.
-  bool rwkv_retry_pending = 26;
+  bool rwkv_retry_pending = 27;
   // Desktop RWKV answer-time estimates, absent when the head is unavailable.
-  repeated AnswerTimeRecallPoint rwkv_answer_time_recall = 27;
-  // Upstream uses field 25; the fork already used 25-27 above.
-  bool fsrs_enabled = 28;
+  repeated AnswerTimeRecallPoint rwkv_answer_time_recall = 28;
 }
 
 message GraphsRequest {
