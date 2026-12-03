@@ -2935,6 +2935,7 @@ mod tests {
                 preset_desired_retention: 0.9,
                 historical_retention: 0.9,
                 max_interval: 36500,
+                review_fuzz_config: ReviewFuzzConfig::default(),
                 reschedule,
                 deck_desired_retention: HashMap::new(),
             };
@@ -2942,6 +2943,9 @@ mod tests {
                 req: Some(req),
                 search: Node::Search(SearchNode::CardIds(card_id.to_string())),
                 ignore_before: TimestampMillis(0),
+                preset_name: "Default".to_string(),
+                current_preset: 1,
+                total_presets: 1,
             };
             col.transact(Op::UpdateDeckConfig, |col| {
                 col.update_memory_state(vec![entry])?;
@@ -3162,6 +3166,9 @@ mod tests {
                 req: None,
                 search: Node::Search(SearchNode::WholeCollection),
                 ignore_before: TimestampMillis(0),
+                preset_name: "Default".to_string(),
+                current_preset: 1,
+                total_presets: 1,
             };
             col.transact(Op::UpdateDeckConfig, |col| {
                 col.update_memory_state(vec![entry])?;
@@ -3355,6 +3362,7 @@ mod tests {
                 preset_desired_retention: 0.9,
                 historical_retention: 0.9,
                 max_interval: 36500,
+                review_fuzz_config: ReviewFuzzConfig::default(),
                 reschedule: true,
                 deck_desired_retention: HashMap::new(),
             };
@@ -3364,6 +3372,9 @@ mod tests {
                     batch_ids.iter().map(|id| id.to_string()).join(","),
                 )),
                 ignore_before: TimestampMillis(0),
+                preset_name: "Default".to_string(),
+                current_preset: 1,
+                total_presets: 1,
             };
 
             batch_col.transact(Op::UpdateDeckConfig, |col| {
