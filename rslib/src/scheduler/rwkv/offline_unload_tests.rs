@@ -225,6 +225,32 @@ fn finish_forecast_discards_partial_rows_and_requests_another_poll() -> Result<(
 }
 
 #[test]
+fn a_reopened_model_starts_building_before_any_status_read() -> Result<()> {
+    let _serial = SERIAL.lock().unwrap_or_else(|err| err.into_inner());
+    let (col, _dir) = open_fs_test_collection("rwkv-rebuild-before-poll");
+    register_model(&col);
+    REGISTERED_MODELS
+        .lock()
+        .unwrap()
+        .get_mut(&col.col_path)
+        .unwrap()
+        .ready();
+    let path = col.col_path.clone();
+    col.close(None)?;
+    let mut col = CollectionBuilder::new(path)
+        .with_desktop_media_paths()
+        .build()?;
+    let model = col.registered_model().unwrap();
+    col.rwkv_offline_start_build(model, None)?;
+
+    // Read the registration directly, before a diagnostic can touch it.
+    let building = REGISTERED_MODELS.lock().unwrap()[&col.col_path].state == BuildState::Building;
+    col.rwkv_unload_offline();
+    assert!(building);
+    Ok(())
+}
+
+#[test]
 fn build_transitions_preserve_calibration_failure_until_a_new_registration() -> Result<()> {
     let _serial = SERIAL.lock().unwrap_or_else(|err| err.into_inner());
     let (col, _dir) = open_fs_test_collection("rwkv-build-transitions");
@@ -252,9 +278,13 @@ fn build_transitions_preserve_calibration_failure_until_a_new_registration() -> 
     {
         let mut registrations = REGISTERED_MODELS.lock().unwrap();
         let model = registrations.get_mut(&col.col_path).unwrap();
-        assert_eq!(model.state, BuildState::Building);
+        assert_eq!(model.state, BuildState::Ready);
         assert!(model.failed("first failure".into(), false));
-        model.state.needs_runtime();
+    }
+    assert_eq!(col.build_status(), (ModelState::Building, String::new()));
+    {
+        let mut registrations = REGISTERED_MODELS.lock().unwrap();
+        let model = registrations.get_mut(&col.col_path).unwrap();
         assert_eq!(model.state, BuildState::Retrying);
         assert!(!model.failed("retry failed".into(), false));
     }
