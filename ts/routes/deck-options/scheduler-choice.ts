@@ -13,6 +13,16 @@ const fsrsVersions = {
 export type DueDateScheduler = keyof typeof fsrsVersions | "rwkv-curve";
 export type Scheduler = DueDateScheduler | "rwkv-instant";
 
+type SchedulerCard = "fsrs" | "rwkv";
+const schedulerCards: Record<Scheduler, SchedulerCard> = {
+    "fsrs-4": "fsrs",
+    "fsrs-5": "fsrs",
+    "fsrs-6": "fsrs",
+    "fsrs-7": "fsrs",
+    "rwkv-curve": "rwkv",
+    "rwkv-instant": "rwkv",
+};
+
 export function dueDateScheduler(config: DeckConfig_Config): DueDateScheduler {
     if (config.rwkvReviewEnabled) {
         return "rwkv-curve";
@@ -33,9 +43,16 @@ export function scheduler(config: DeckConfig_Config): Scheduler {
     return config.rwkvReviewInstantOrderEnabled ? "rwkv-instant" : dueDateScheduler(config);
 }
 
-/** Whether a preset schedules with RWKV, whose model optimizing leaves untrained. */
-export function usesRwkv(config: DeckConfig_Config): boolean {
-    return scheduler(config).startsWith("rwkv-");
+export function schedulerCardOrder(config: DeckConfig_Config): SchedulerCard[] {
+    const review = scheduler(config);
+    const selected = review === "rwkv-instant" ? [review, dueDateScheduler(config)] : [review];
+    // Keep inactive cards mounted: each owns its visibility and retains its editing state.
+    return [
+        ...new Set<SchedulerCard>([
+            ...selected.map((model) => schedulerCards[model]),
+            ...Object.values(schedulerCards),
+        ]),
+    ];
 }
 
 export function withDueDateScheduler(config: DeckConfig_Config, choice: DueDateScheduler): DeckConfig_Config {

@@ -285,10 +285,7 @@ mod test {
             "prop:rwkv-curve:r=0.7",
             normalize_search("prop:rwkv-curve:r=0.70").unwrap()
         );
-<<<<<<< HEAD
-=======
         assert_eq!("is:fsrs:due", normalize_search("is:fsrs:due").unwrap());
->>>>>>> d4f47c2e4b455695ac737608f5d6565fc9171950
         assert_eq!(
             "Frequency>500",
             normalize_search("Frequency>500.0").unwrap()

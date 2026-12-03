@@ -1579,14 +1579,7 @@ mod test {
     use crate::decks::Deck;
     use crate::decks::DeckId;
     use crate::decks::NativeDeckName;
-<<<<<<< HEAD
-<<<<<<< HEAD
     use crate::notes::NoteId;
-=======
->>>>>>> a8cf880ce2907229d2edcadcd6977d855b7954a8
-=======
-    use crate::notes::NoteId;
->>>>>>> d4f47c2e4b455695ac737608f5d6565fc9171950
     use crate::revlog::RevlogEntry;
     use crate::revlog::RevlogId;
     use crate::revlog::RevlogReviewKind;

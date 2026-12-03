@@ -3,20 +3,12 @@
     License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
 -->
 <script lang="ts">
-<<<<<<< HEAD
-    import Col from "#lib/components/Col.svelte";
-    import ConfigInput from "#lib/components/ConfigInput.svelte";
-    import RevertButton from "#lib/components/RevertButton.svelte";
-    import Row from "#lib/components/Row.svelte";
-    import SpinBox from "#lib/components/SpinBox.svelte";
-=======
     import Col from "$lib/components/Col.svelte";
     import ConfigInput from "$lib/components/ConfigInput.svelte";
     import RevertButton from "$lib/components/RevertButton.svelte";
     import Row from "$lib/components/Row.svelte";
     import SpinBox from "$lib/components/SpinBox.svelte";
     import InlineNumber from "./InlineNumber.svelte";
->>>>>>> d4f47c2e4b455695ac737608f5d6565fc9171950
 
     export let value: number;
     export let defaultValue: number;

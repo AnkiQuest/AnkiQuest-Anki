@@ -134,17 +134,6 @@ class DataModel(QAbstractTableModel):
         return self._rows.get(self.get_item(index))
 
     def count_enabled_cells(self, selection: QItemSelection) -> int:
-<<<<<<< HEAD
-<<<<<<< HEAD
-        """Return len(selection.indexes()) without calling flags() for every
-        cell, which is very slow for large selections (e.g. Ctrl+A).
-        Cells of disabled (deleted) rows are not counted, as in flags().
-        """
-        disabled = {item for item, row in self._rows.items() if row.is_disabled}
-        count = 0
-=======
-=======
->>>>>>> d4f47c2e4b455695ac737608f5d6565fc9171950
         """The same number as `len(selection.indexes())`: the cells of the
         selection whose `flags()` are enabled and selectable. Qt calls
         `flags()` in Python for every cell to get it, which takes seconds for
@@ -154,28 +143,10 @@ class DataModel(QAbstractTableModel):
             return len(selection.indexes())
         disabled = {item for item, row in self._rows.items() if row.is_disabled}
         cells = 0
-<<<<<<< HEAD
->>>>>>> a8cf880ce2907229d2edcadcd6977d855b7954a8
-=======
->>>>>>> d4f47c2e4b455695ac737608f5d6565fc9171950
         for i in range(len(selection)):
             selection_range = selection[i]
             if not selection_range.isValid():
                 continue
-<<<<<<< HEAD
-<<<<<<< HEAD
-            rows = range(selection_range.top(), selection_range.bottom() + 1)
-            if disabled:
-                enabled_rows = sum(
-                    1 for row in rows if self._items[row] not in disabled
-                )
-            else:
-                enabled_rows = len(rows)
-            count += enabled_rows * selection_range.width()
-        return count
-=======
-=======
->>>>>>> d4f47c2e4b455695ac737608f5d6565fc9171950
             top, bottom = selection_range.top(), selection_range.bottom()
             enabled = bottom - top + 1
             if disabled:
@@ -184,10 +155,6 @@ class DataModel(QAbstractTableModel):
                 )
             cells += enabled * selection_range.width()
         return cells
-<<<<<<< HEAD
->>>>>>> a8cf880ce2907229d2edcadcd6977d855b7954a8
-=======
->>>>>>> d4f47c2e4b455695ac737608f5d6565fc9171950
 
     # Reset
 
@@ -262,13 +229,6 @@ class DataModel(QAbstractTableModel):
         return next(compress(count(), map(eq, self._items, repeat(item))), None)
 
     def get_item_rows(self, items: Sequence[ItemId]) -> list[int]:
-<<<<<<< HEAD
-<<<<<<< HEAD
-        wanted = set(items)
-        return [row for row, i in enumerate(self._items) if i in wanted]
-=======
-=======
->>>>>>> d4f47c2e4b455695ac737608f5d6565fc9171950
         # Set membership keeps large selection restoration linear.
         wanted = set(items)
         return list(compress(count(), map(wanted.__contains__, self._items)))
@@ -276,10 +236,6 @@ class DataModel(QAbstractTableModel):
     def get_item_row_among(self, item: ItemId, rows: Sequence[int]) -> int | None:
         """Find the first row of an item known to be among these selected rows."""
         return next((row for row in rows if self._items[row] == item), None)
-<<<<<<< HEAD
->>>>>>> a8cf880ce2907229d2edcadcd6977d855b7954a8
-=======
->>>>>>> d4f47c2e4b455695ac737608f5d6565fc9171950
 
     def get_card_row(self, card_id: CardId) -> int | None:
         return self.get_item_row(self._state.get_item_from_card_id(card_id))

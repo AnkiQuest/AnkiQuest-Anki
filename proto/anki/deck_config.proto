@@ -21,11 +21,6 @@ service DeckConfigService {
   rpc NewDeckConfigLegacy(generic.Empty) returns (generic.Json);
   rpc RemoveDeckConfig(DeckConfigId) returns (generic.Empty);
   rpc GetDeckConfigsForUpdate(decks.DeckId) returns (DeckConfigsForUpdate);
-<<<<<<< HEAD
-  rpc UpdateDeckConfigs(UpdateDeckConfigsRequest) returns (collection.OpChanges);
-  rpc GetIgnoredBeforeCount(GetIgnoredBeforeCountRequest) returns (GetIgnoredBeforeCountResponse);
-  rpc GetRetentionWorkload(GetRetentionWorkloadRequest) returns (GetRetentionWorkloadResponse);
-=======
   rpc UpdateDeckConfigs(UpdateDeckConfigsRequest)
       returns (collection.OpChanges);
   rpc GetIgnoredBeforeCount(GetIgnoredBeforeCountRequest)
@@ -34,7 +29,6 @@ service DeckConfigService {
       returns (GetRetentionWorkloadResponse);
   rpc PreviewStudySession(PreviewStudySessionRequest)
       returns (StudySessionPreview);
->>>>>>> d4f47c2e4b455695ac737608f5d6565fc9171950
 }
 
 // Implicitly includes any of the above methods that are not listed in the

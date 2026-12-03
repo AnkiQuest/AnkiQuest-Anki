@@ -103,19 +103,10 @@ impl Collection {
                 None
             },
             desired_retention: card.desired_retention,
-<<<<<<< HEAD
-<<<<<<< HEAD
-            fsrs_enabled,
-=======
->>>>>>> a8cf880ce2907229d2edcadcd6977d855b7954a8
-            extra_rows: vec![],
-            rwkv_retry_pending: false,
-=======
             extra_rows: vec![],
             rwkv_retry_pending: false,
             rwkv_answer_time_recall: vec![],
             fsrs_enabled,
->>>>>>> d4f47c2e4b455695ac737608f5d6565fc9171950
         })
     }
 

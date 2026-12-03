@@ -2719,21 +2719,10 @@ pub(crate) mod tests {
                 .map(|row| (row.revlog_id.0, row.prediction))
                 .collect_vec();
             expected.sort_by_key(|row| row.0);
-<<<<<<< HEAD
-            let actual = bytes
-<<<<<<< HEAD
-                .as_chunks::<12>()
-                .0
-                .iter()
-=======
-                .chunks_exact(12)
->>>>>>> a8cf880ce2907229d2edcadcd6977d855b7954a8
-=======
             let (chunks, remainder) = bytes.as_chunks::<12>();
             assert!(remainder.is_empty());
             let actual = chunks
                 .iter()
->>>>>>> d4f47c2e4b455695ac737608f5d6565fc9171950
                 .map(|chunk| {
                     (
                         i64::from_le_bytes(chunk[..8].try_into().unwrap()),

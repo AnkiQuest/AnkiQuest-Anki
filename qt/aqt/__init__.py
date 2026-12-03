@@ -752,10 +752,6 @@ def _run(argv: list[str] | None = None, exec: bool = True) -> AnkiApp | None:
         traceback.print_exc()
         pm = None
 
-<<<<<<< HEAD
-<<<<<<< HEAD
-=======
->>>>>>> d4f47c2e4b455695ac737608f5d6565fc9171950
     # Safe mode forces software rendering, which must be set up before the app is
     # created, so Shift has to be checked without relying on Qt
     safe_mode = opts.safemode or shift_held_before_app()
@@ -764,12 +760,6 @@ def _run(argv: list[str] | None = None, exec: bool = True) -> AnkiApp | None:
         driver = VideoDriver.Software if safe_mode else pm.video_driver()
         # gl workarounds; some of them only take effect before the app is created
         setupGL(pm, driver)
-<<<<<<< HEAD
-=======
-    if pm:
->>>>>>> a8cf880ce2907229d2edcadcd6977d855b7954a8
-=======
->>>>>>> d4f47c2e4b455695ac737608f5d6565fc9171950
         # apply user-provided scale factor
         os.environ["QT_SCALE_FACTOR"] = str(pm.uiScale())
 
@@ -791,43 +781,19 @@ def _run(argv: list[str] | None = None, exec: bool = True) -> AnkiApp | None:
         os.environ["QT_QPA_PLATFORM"] = "windows:altgr"
 
     # create the app
-<<<<<<< HEAD
-<<<<<<< HEAD
-    QCoreApplication.setApplicationName("Anki")
-    QGuiApplication.setDesktopFileName("anki")
-    app = AnkiApp(argv, safe_mode)
-=======
-    QCoreApplication.setApplicationName(application_name())
-    QGuiApplication.setDesktopFileName("anki-portable" if is_portable() else "anki")
-    app = AnkiApp(argv)
->>>>>>> a8cf880ce2907229d2edcadcd6977d855b7954a8
-=======
     QCoreApplication.setApplicationName(application_name())
     QGuiApplication.setDesktopFileName("anki-portable" if is_portable() else "anki")
     app = AnkiApp(argv, safe_mode)
->>>>>>> d4f47c2e4b455695ac737608f5d6565fc9171950
     if app.secondInstance():
         # we've signaled the primary instance, so we should close
         return None
 
     if pm:
-<<<<<<< HEAD
-<<<<<<< HEAD
-=======
->>>>>>> d4f47c2e4b455695ac737608f5d6565fc9171950
         if app.safeMode and driver != VideoDriver.Software:
             # Shift was only detected by Qt (e.g. on Linux, where the settings
             # setupGL() makes still take effect after the app is created)
             driver = VideoDriver.Software
             setupGL(pm, driver)
-<<<<<<< HEAD
-=======
-        driver = pm.video_driver() if not app.safeMode else VideoDriver.Software
-        # gl workarounds
-        setupGL(pm, driver)
->>>>>>> a8cf880ce2907229d2edcadcd6977d855b7954a8
-=======
->>>>>>> d4f47c2e4b455695ac737608f5d6565fc9171950
     else:
         if i18n_setup:
             QMessageBox.critical(

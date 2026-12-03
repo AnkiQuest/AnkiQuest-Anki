@@ -1,12 +1,4 @@
-<<<<<<< HEAD
-<<<<<<< HEAD
 // Copyright: Anki Software, LLC and contributors
-=======
-// Copyright: Ankitects Pty Ltd and contributors
->>>>>>> a8cf880ce2907229d2edcadcd6977d855b7954a8
-=======
-// Copyright: Anki Software, LLC and contributors
->>>>>>> d4f47c2e4b455695ac737608f5d6565fc9171950
 // License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
 
 //! Bulk sequence-mode historical replay.
@@ -36,14 +28,6 @@ use std::collections::HashMap;
 use std::collections::HashSet;
 use std::sync::Mutex;
 
-<<<<<<< HEAD
-<<<<<<< HEAD
-=======
-use rayon::prelude::*;
-
->>>>>>> a8cf880ce2907229d2edcadcd6977d855b7954a8
-=======
->>>>>>> d4f47c2e4b455695ac737608f5d6565fc9171950
 use super::*;
 
 /// Rows per bulk replay chunk (the fork: 8,192). kuma3: a chunk holds the f32

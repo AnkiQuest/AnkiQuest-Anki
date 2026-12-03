@@ -46,21 +46,6 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
     } from "@generated/backend";
     import { postProto } from "@generated/post";
     import { runWithBackendProgress } from "@tslib/progress";
-<<<<<<< HEAD
-    import type {
-        ComputeOptimalRetentionResponse,
-        SimulateFsrsReviewRequest,
-        SimulateFsrsReviewResponse,
-        SimulateFsrsWorkloadResponse,
-    } from "@generated/anki/scheduler_pb";
-    import type { DeckOptionsState } from "./lib";
-    import SwitchRow from "#lib/components/SwitchRow.svelte";
-    import GlobalLabel from "./GlobalLabel.svelte";
-    import SpinBoxFloatRow from "./SpinBoxFloatRow.svelte";
-    import { reviewOrderChoices } from "./choices";
-    import EnumSelectorRow from "#lib/components/EnumSelectorRow.svelte";
-    import { DeckConfig_Config_LeechAction } from "@generated/anki/deck_config_pb";
-=======
     import {
         DeckConfig_Config_LeechAction,
         DeckConfig_Config_FsrsVersion,
@@ -72,7 +57,6 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
     import SpinBoxFloatRow from "./SpinBoxFloatRow.svelte";
     import { reviewOrderChoices } from "./choices";
     import EnumSelectorRow from "$lib/components/EnumSelectorRow.svelte";
->>>>>>> a8cf880ce2907229d2edcadcd6977d855b7954a8
     import EasyDaysInput from "./EasyDaysInput.svelte";
     import Warning from "./Warning.svelte";
     import { ComputeRetentionProgress } from "@generated/anki/collection_pb";

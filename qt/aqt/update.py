@@ -108,11 +108,7 @@ def get_latest_release_op(
     return QueryOp(
         parent=parent,
         op=lambda col: col._backend.get_latest_release(
-<<<<<<< HEAD
-            include_prerelease=include_prerelease, portable=False
-=======
             include_prerelease=include_prerelease, portable=aqt.is_portable()
->>>>>>> a8cf880ce2907229d2edcadcd6977d855b7954a8
         ),
         success=on_success,
     )

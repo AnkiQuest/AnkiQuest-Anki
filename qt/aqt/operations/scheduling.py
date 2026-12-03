@@ -128,10 +128,6 @@ def grade_now(
         changes = col._backend.grade_now(
             card_ids=card_ids,
             rating=rating,
-<<<<<<< HEAD
-            card_options=[],
-        ),
-=======
             card_options=card_options,
         )
         rwkv_scheduler.record_grade_now_answers(reconciliation)
@@ -140,7 +136,6 @@ def grade_now(
     return CollectionOp(
         parent,
         grade_now_v3,
->>>>>>> a8cf880ce2907229d2edcadcd6977d855b7954a8
     ).success(
         lambda _: tooltip(
             tr.scheduling_graded_cards_done(cards=len(card_ids)), parent=parent

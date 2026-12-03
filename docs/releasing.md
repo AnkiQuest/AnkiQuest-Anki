@@ -126,18 +126,6 @@ candidates, and the stable release all come from the same branch.
 6. For subsequent pre-releases or the stable release from the same cycle,
    repeat steps 3-5 with the new version (e.g. `26.05b2`, `26.05rc1`, `26.05`).
 
-<<<<<<< HEAD
-<<<<<<< HEAD
-7. Merge the release branch back to `main`. When a stable release is published,
-   `.github/workflows/sync-release.yml` opens a PR from `release/26.05` to
-   `main`, which brings in the `.version` bump, the translation updates, and any
-   cherry-picked fixes. Review the PR and merge it.
-
-8. Delete the release branch after the merge PR is merged.
-
-=======
-=======
->>>>>>> d4f47c2e4b455695ac737608f5d6565fc9171950
     The release-sync automation in steps 7-10 runs only in `ankitects/anki`;
     fork releases use their own release workflow and do not update upstream
     Flathub or website resources.
@@ -149,10 +137,6 @@ candidates, and the stable release all come from the same branch.
 
 8. Delete the release branch after the merge PR is merged.
 
-<<<<<<< HEAD
->>>>>>> a8cf880ce2907229d2edcadcd6977d855b7954a8
-=======
->>>>>>> d4f47c2e4b455695ac737608f5d6565fc9171950
 9. Submit the Flathub update. When a stable release is published,
    `.github/workflows/sync-release.yml` makes a patch that moves
    [flathub/net.ankiweb.Anki](https://github.com/flathub/net.ankiweb.Anki)
@@ -169,6 +153,13 @@ candidates, and the stable release all come from the same branch.
     [ankitects/anki-landing-page](https://github.com/ankitects/anki-landing-page)
     to the new version, then pushes the change. This job uses the `release`
     environment, so a reviewer must approve it before it runs.
+
+### Documentation deployment
+
+Stable releases replace `mintlify-docs` from the release commit. Ensure the release
+branch includes any documentation fixes already published there. For publishing
+fixes without an app release, see
+[docs-site/README.md](https://github.com/ankitects/anki/blob/main/docs-site/README.md#deployment).
 
 ### Security and hotfix releases
 
@@ -395,13 +386,4 @@ Audio playback and recording is handled by the `anki-audio` package under **`qt/
     ```
 6. Once the package is published, update the pinned `anki-audio` version in **`qt/pyproject.toml`** to the new version.
 
-<<<<<<< HEAD
-<<<<<<< HEAD
 <!-- <<<<end>>>> -->
-=======
-<!-- <<<end>>> -->
-
->>>>>>> a8cf880ce2907229d2edcadcd6977d855b7954a8
-=======
-<!-- <<<<end>>>> -->
->>>>>>> d4f47c2e4b455695ac737608f5d6565fc9171950

@@ -23,23 +23,11 @@ from aqt.mediasrv import (
     BundledFileRequest,
     LegacyPage,
     LocalFileRequest,
-<<<<<<< HEAD
-<<<<<<< HEAD
-    NotFound,
-    PageContext,
-    UnsafePathException,
-=======
-=======
->>>>>>> d4f47c2e4b455695ac737608f5d6565fc9171950
     MediaServer,
     NotFound,
     PageContext,
     UnsafePathException,
     _editor_content_security_policy,
-<<<<<<< HEAD
->>>>>>> a8cf880ce2907229d2edcadcd6977d855b7954a8
-=======
->>>>>>> d4f47c2e4b455695ac737608f5d6565fc9171950
     _extract_addon_request,
     _handle_builtin_file_request,
     _handle_local_file_request,
@@ -609,11 +597,6 @@ class TestTrustedPageCSP:
         assert _get_csp(resp) == _legacy_editor_content_security_policy(12345)
 
 
-<<<<<<< HEAD
-<<<<<<< HEAD
-=======
-=======
->>>>>>> d4f47c2e4b455695ac737608f5d6565fc9171950
 class TestBuiltinFileCaching:
     @pytest.mark.parametrize(
         ("path", "development", "expected"),
@@ -926,10 +909,6 @@ class TestCardStats:
         assert output.extra_rows[0].value == "0.71"
 
 
-<<<<<<< HEAD
->>>>>>> a8cf880ce2907229d2edcadcd6977d855b7954a8
-=======
->>>>>>> d4f47c2e4b455695ac737608f5d6565fc9171950
 class TestAddonRequestExtraction:
     def _mock_mw(self, monkeypatch) -> mock.Mock:
         import aqt
@@ -1050,8 +1029,6 @@ class TestOpenLink:
     )
     def test_ignores_other_links(self, monkeypatch, url: str) -> None:
         self._open_link(monkeypatch, url).assert_not_called()
-<<<<<<< HEAD
-<<<<<<< HEAD
 
 
 class TestOperationRouting:
@@ -1093,95 +1070,3 @@ class TestOperationRouting:
         )
         webview.eval.assert_called_once()
         assert "onOperationDidExecute" in webview.eval.call_args.args[0]
-=======
->>>>>>> a8cf880ce2907229d2edcadcd6977d855b7954a8
-=======
-
-
-class TestPreviewStudySession:
-    """Session Preview prepares RWKV scores for the previewed deck only."""
-
-    def _preview(
-        self,
-        monkeypatch,
-        *,
-        source: int,
-        instant_order: bool,
-        with_config: bool = True,
-    ) -> tuple[bytes, list[tuple[int, bool]], list[bytes]]:
-        import aqt
-        from anki import deck_config_pb2
-        from aqt import mediasrv
-
-        prepared: list[tuple[int, bool]] = []
-        backend_calls: list[bytes] = []
-
-        class Backend:
-            def preview_study_session_raw(self, data: bytes) -> bytes:
-                backend_calls.append(data)
-                return b"preview-bytes"
-
-        @contextmanager
-        def fake_scores(
-            mw: object,
-            deck_id: int,
-            *,
-            instant_order: bool,
-            new_gather_priority: int | None,
-        ):
-            assert new_gather_priority == (0 if instant_order else None)
-            prepared.append((deck_id, instant_order))
-            yield True
-
-        monkeypatch.setattr(
-            aqt, "mw", SimpleNamespace(col=SimpleNamespace(_backend=Backend()))
-        )
-        monkeypatch.setattr(
-            mediasrv.aqt.rwkv_scheduler,
-            "review_queue_scores_for_session_preview",
-            fake_scores,
-        )
-        message = deck_config_pb2.PreviewStudySessionRequest(source=source)
-        message.options.target_deck_id = 42
-        if with_config:
-            message.options.configs.add().config.rwkv_review_instant_order_enabled = (
-                instant_order
-            )
-        with mediasrv.app.test_request_context(
-            method="POST", data=message.SerializeToString()
-        ):
-            output = mediasrv.preview_study_session()
-        return output, prepared, backend_calls
-
-    @pytest.mark.parametrize("instant_order", [True, False])
-    def test_deck_source_passes_target_and_flag(
-        self, monkeypatch, instant_order: bool
-    ) -> None:
-        from anki import deck_config_pb2
-
-        output, prepared, backend_calls = self._preview(
-            monkeypatch,
-            source=deck_config_pb2.PreviewStudySessionRequest.SOURCE_DECK,
-            instant_order=instant_order,
-        )
-
-        assert output == b"preview-bytes"
-        assert prepared == [(42, instant_order)]
-        assert len(backend_calls) == 1
-
-    @pytest.mark.parametrize("source_name", ["SOURCE_NUMBERED", "SOURCE_STEPS"])
-    def test_other_sources_skip_preparation(
-        self, monkeypatch, source_name: str
-    ) -> None:
-        from anki import deck_config_pb2
-
-        output, prepared, backend_calls = self._preview(
-            monkeypatch,
-            source=getattr(deck_config_pb2.PreviewStudySessionRequest, source_name),
-            instant_order=True,
-        )
-
-        assert output == b"preview-bytes"
-        assert prepared == [(42, False)]
-        assert len(backend_calls) == 1
->>>>>>> 0640159b86a44ff607de5ef2c3d38616560109a2

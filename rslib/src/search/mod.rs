@@ -1112,50 +1112,6 @@ mod test {
     }
 
     #[test]
-<<<<<<< HEAD
-<<<<<<< HEAD
-    fn numeric_field_search_compares_each_operator() -> Result<()> {
-        let mut col = Collection::new();
-        let mut nt = col.get_notetype_by_name("Basic")?.unwrap().as_ref().clone();
-        nt.add_field("Frequency");
-        col.update_notetype(&mut nt, false)?;
-
-        let nt = col.get_notetype_by_name("Basic")?.unwrap();
-        assert_ne!(nt.config.sort_field_idx, 2);
-
-        for frequency in ["499", "500", "550", "600", "1500", "abc"] {
-            let mut note = nt.new_note();
-            note.set_field(0, "not numeric")?;
-            note.set_field(2, frequency)?;
-            col.add_note(&mut note, DeckId(1))?;
-        }
-
-        let mut matching_frequencies = |query: &str| -> Result<Vec<String>> {
-            let mut ids = col.search_notes(query, SortMode::NoOrder)?;
-            ids.sort();
-            ids.into_iter()
-                .map(|id| Ok(col.storage.get_note(id)?.unwrap().fields()[2].clone()))
-                .collect()
-        };
-
-        assert_eq!(
-            matching_frequencies("Frequency>500 Frequency<600")?,
-            ["550"]
-        );
-        assert_eq!(matching_frequencies("Frequency<500")?, ["499"]);
-        assert_eq!(matching_frequencies("Frequency<=500")?, ["499", "500"]);
-        assert_eq!(matching_frequencies("Frequency=500")?, ["500"]);
-        assert_eq!(matching_frequencies("Frequency>=600")?, ["600", "1500"]);
-        assert_eq!(matching_frequencies("Frequency>600")?, ["1500"]);
-
-        Ok(())
-    }
-
-    #[test]
-=======
->>>>>>> a8cf880ce2907229d2edcadcd6977d855b7954a8
-=======
->>>>>>> d4f47c2e4b455695ac737608f5d6565fc9171950
     fn exact_retrievability_clamps_future_last_review_time() -> Result<()> {
         let mut col = Collection::new();
         let timing = col.timing_today()?;
@@ -2493,8 +2449,6 @@ mod test {
         );
         Ok(())
     }
-<<<<<<< HEAD
-=======
 
     #[test]
     fn numeric_field_comparisons_match_upstream_cases() -> Result<()> {
@@ -2533,5 +2487,4 @@ mod test {
 
         Ok(())
     }
->>>>>>> d4f47c2e4b455695ac737608f5d6565fc9171950
 }

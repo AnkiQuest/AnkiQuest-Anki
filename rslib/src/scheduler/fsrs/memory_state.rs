@@ -282,83 +282,6 @@ fn try_recover_fsrs_state_from_s90(
     }))
 }
 
-<<<<<<< HEAD
-const STABILITY_MIN: f32 = 0.0001;
-const STABILITY_MAX: f32 = 36_500.0;
-
-/// Scale both traces of `shape` until its forgetting curve reaches
-/// `retention` at `interval`, while preserving the trace ratio and difficulty.
-fn scale_state_to_interval(
-    fsrs: &FSRS,
-    shape: MemoryState,
-    interval: f32,
-    retention: f32,
-) -> MemoryState {
-    const TOLERANCE: f64 = 1e-5;
-    const MAX_STEPS: usize = 64;
-
-    let ratio = shape.stability_fast / shape.stability;
-    if !(ratio.is_finite()
-        && ratio > 0.0
-        && interval.is_finite()
-        && interval > 0.0
-        && retention > 0.0
-        && retention < 1.0)
-    {
-        return shape;
-    }
-
-    let target = (interval.clamp(STABILITY_MIN, STABILITY_MAX) as f64).ln();
-    let state_at = |log_stability: f64| {
-        let stability = (log_stability.exp() as f32).clamp(STABILITY_MIN, STABILITY_MAX);
-        MemoryState {
-            stability,
-            stability_fast: (stability * ratio).clamp(STABILITY_MIN, STABILITY_MAX),
-            difficulty: shape.difficulty,
-        }
-    };
-    let error_at = |log_stability: f64| {
-        let reached = fsrs.interval_at_retrievability(state_at(log_stability), retention);
-        (reached.max(f32::MIN_POSITIVE) as f64).ln() - target
-    };
-
-    let mut low = (STABILITY_MIN as f64).ln();
-    let mut high = (STABILITY_MAX as f64).ln();
-    let mut x = (shape.stability.clamp(STABILITY_MIN, STABILITY_MAX) as f64).ln();
-    let mut error = error_at(x);
-    let mut previous: Option<(f64, f64)> = None;
-    for _ in 0..MAX_STEPS {
-        if !error.is_finite() || error.abs() <= TOLERANCE {
-            break;
-        }
-        if error < 0.0 {
-            low = x;
-        } else {
-            high = x;
-        }
-        let mut next = match previous {
-            Some((previous_x, previous_error)) if error != previous_error => {
-                x - error * (x - previous_x) / (error - previous_error)
-            }
-            _ => x - error,
-        };
-        if !(next > low && next < high) {
-            next = 0.5 * (low + high);
-        }
-        previous = Some((x, error));
-        x = next;
-        error = error_at(x);
-    }
-
-    if error.is_finite() {
-        state_at(x)
-    } else {
-        shape
-    }
-}
-
-=======
->>>>>>> d4f47c2e4b455695ac737608f5d6565fc9171950
 #[derive(Debug, Clone)]
 pub(crate) struct UpdateMemoryStateRequest {
     pub params: Params,
@@ -3012,7 +2935,6 @@ mod tests {
                 preset_desired_retention: 0.9,
                 historical_retention: 0.9,
                 max_interval: 36500,
-                review_fuzz_config: ReviewFuzzConfig::default(),
                 reschedule,
                 deck_desired_retention: HashMap::new(),
             };
@@ -3020,9 +2942,6 @@ mod tests {
                 req: Some(req),
                 search: Node::Search(SearchNode::CardIds(card_id.to_string())),
                 ignore_before: TimestampMillis(0),
-                preset_name: "Default".to_string(),
-                current_preset: 1,
-                total_presets: 1,
             };
             col.transact(Op::UpdateDeckConfig, |col| {
                 col.update_memory_state(vec![entry])?;
@@ -3223,139 +3142,6 @@ mod tests {
         }
 
         #[test]
-        fn parallel_batches_preserve_states_callbacks_and_undo() -> Result<()> {
-            use fsrs::FSRSReview;
-
-            for params in [
-                fsrs::FSRS6_DEFAULT_PARAMETERS.as_slice(),
-                DEFAULT_PARAMETERS.as_slice(),
-            ] {
-                let mut col = Collection::new();
-                let fsrs = FSRS::new(params)?;
-                let mut items = Vec::new();
-                let mut originals = HashMap::new();
-                for i in 0..2005 {
-                    let mut card = Card {
-                        due: i,
-                        ..Default::default()
-                    };
-                    col.storage.add_card(&mut card)?;
-                    originals.insert(card.id, card.clone());
-                    let item = FSRSItem {
-                        reviews: (0..1 + i % 11)
-                            .map(|review| FSRSReview {
-                                rating: 1 + (review % 4) as u32,
-                                delta_t: if review == 0 { 0.0 } else { review as f32 },
-                            })
-                            .collect(),
-                    };
-                    let starting_state = (i % 2 == 0).then_some(MemoryState {
-                        stability: 5.0,
-                        difficulty: 4.0,
-                        stability_fast: 5.0,
-                    });
-                    items.push((
-                        card.id,
-                        FsrsItemForMemoryState {
-                            item,
-                            starting_state,
-                            filtered_revlogs: Vec::new(),
-                        },
-                    ));
-                }
-                // The serial baseline uses the same sorted 1000-card batches.
-                let mut ordered_items = items.clone();
-                let mut order =
-                    permutation::sort_unstable_by_key(&items, |(_, item)| item.item.reviews.len());
-                order.apply_slice_in_place(&mut ordered_items);
-                let mut expected = HashMap::new();
-                for batch in ordered_items.chunks(1000) {
-                    let states = fsrs.memory_state_batch(
-                        batch.iter().map(|(_, item)| item.item.clone()).collect(),
-                        batch.iter().map(|(_, item)| item.starting_state).collect(),
-                    )?;
-                    for ((cid, _), state) in batch.iter().zip(states) {
-                        // Compare the exact persisted state, including the
-                        // existing card-data precision limits.
-                        let mut card = originals[cid].clone();
-                        card.memory_state = Some(fsrs_memory_state_for_fsrs(&fsrs, state));
-                        col.storage.update_card(&card)?;
-                        expected.insert(
-                            *cid,
-                            col.storage.get_card(*cid)?.unwrap().memory_state.unwrap(),
-                        );
-                        col.storage.update_card(&originals[cid])?;
-                    }
-                }
-                let expected_order: Vec<_> = ordered_items.iter().map(|(cid, _)| *cid).collect();
-                let mut callback_order = Vec::new();
-                let mut progress = 0;
-                col.transact(Op::UpdateDeckConfig, |col| {
-                    col.update_memory_state_for_cards_with_items(
-                        items,
-                        &fsrs,
-                        |card| card.desired_retention = Some(0.91),
-                        |card, _, _| {
-                            callback_order.push(card.id);
-                            Ok(())
-                        },
-                        Usn(0),
-                        || {
-                            progress += 1;
-                            Ok(())
-                        },
-                    )
-                })?;
-                assert_eq!(callback_order, expected_order);
-                assert_eq!(progress, expected.len());
-                for (cid, state) in &expected {
-                    let card = col.storage.get_card(*cid)?.unwrap();
-                    assert_eq!(card.memory_state, Some(*state));
-                    assert_eq!(card.due, originals[cid].due);
-                }
-                col.undo()?;
-                for cid in expected.keys() {
-                    let card = col.storage.get_card(*cid)?.unwrap();
-                    assert_eq!(card.memory_state, None);
-                    assert_eq!(card.desired_retention, None);
-                }
-                col.redo()?;
-                for (cid, state) in &expected {
-                    assert_eq!(
-                        col.storage.get_card(*cid)?.unwrap().memory_state,
-                        Some(*state)
-                    );
-                }
-                // An interrupted update must roll back earlier batches too.
-                let mut updates = 0;
-                let result = col.transact(Op::UpdateDeckConfig, |col| {
-                    col.update_memory_state_for_cards_with_items(
-                        ordered_items,
-                        &fsrs,
-                        |card| card.desired_retention = Some(0.5),
-                        |_, _, _| Ok(()),
-                        Usn(0),
-                        || {
-                            updates += 1;
-                            if updates == 1001 {
-                                Err(AnkiError::Interrupted)
-                            } else {
-                                Ok(())
-                            }
-                        },
-                    )
-                });
-                assert!(matches!(result, Err(AnkiError::Interrupted)));
-                for (cid, state) in &expected {
-                    let card = col.storage.get_card(*cid)?.unwrap();
-                    assert_eq!(card.memory_state, Some(*state));
-                    assert_eq!(card.desired_retention, Some(0.91));
-                }
-            }
-            Ok(())
-        }
-
-        #[test]
         fn no_req_clears_fsrs_data() -> Result<()> {
             let mut col = Collection::new();
             let card_id = create_review_card_with_revlog(&mut col, 1, 1, None, None)?;
@@ -3372,27 +3158,15 @@ mod tests {
 
             col.storage.update_card(&card)?;
 
-<<<<<<< HEAD
             let entry = UpdateMemoryStateEntry {
                 req: None,
                 search: Node::Search(SearchNode::WholeCollection),
                 ignore_before: TimestampMillis(0),
-                preset_name: "Default".to_string(),
-                current_preset: 1,
-                total_presets: 1,
             };
             col.transact(Op::UpdateDeckConfig, |col| {
                 col.update_memory_state(vec![entry])?;
                 Ok(())
             })?;
-=======
-            // Add a revlog entry so the card is found within update_memory_state
-            let mut rev = revlog(RevlogReviewKind::Review, 1);
-            rev.cid = card_id;
-            col.storage.add_revlog_entry(&rev, false)?;
-
-            update_memory_state_for_card(&mut col, card_id, None)?;
->>>>>>> d4f47c2e4b455695ac737608f5d6565fc9171950
 
             let card = col.storage.get_card(card_id)?.unwrap();
             assert_eq!(card.memory_state, None);
@@ -3417,13 +3191,8 @@ mod tests {
 
             let card_id = card.id;
             col.grade_now(anki_proto::scheduler::GradeNowRequest {
-<<<<<<< HEAD
-                card_ids: vec![card_id.0],
-                rating: 3,
-=======
                 card_ids: vec![card_id.into()],
                 rating: anki_proto::scheduler::card_answer::Rating::Easy as i32,
->>>>>>> d4f47c2e4b455695ac737608f5d6565fc9171950
                 card_options: vec![],
             })?;
 
@@ -3586,7 +3355,6 @@ mod tests {
                 preset_desired_retention: 0.9,
                 historical_retention: 0.9,
                 max_interval: 36500,
-                review_fuzz_config: ReviewFuzzConfig::default(),
                 reschedule: true,
                 deck_desired_retention: HashMap::new(),
             };
@@ -3596,9 +3364,6 @@ mod tests {
                     batch_ids.iter().map(|id| id.to_string()).join(","),
                 )),
                 ignore_before: TimestampMillis(0),
-                preset_name: "Default".to_string(),
-                current_preset: 1,
-                total_presets: 1,
             };
 
             batch_col.transact(Op::UpdateDeckConfig, |col| {

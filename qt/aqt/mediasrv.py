@@ -21,12 +21,7 @@ from dataclasses import dataclass
 from errno import EPROTOTYPE
 from http import HTTPStatus
 from pathlib import Path
-<<<<<<< HEAD
 from typing import TYPE_CHECKING, Any, Generic, cast
-=======
-from types import SimpleNamespace
-from typing import Any, Generic, cast
->>>>>>> a8cf880ce2907229d2edcadcd6977d855b7954a8
 
 import flask
 import stringcase
@@ -152,9 +147,6 @@ def _legacy_editor_content_security_policy(port: int) -> str:
         f"http://127.0.0.1:{port}/_addons/",
     )
     return _untrusted_page_content_security_policy(port, " ".join(csp_paths))
-
-
-_editor_content_security_policy = _legacy_editor_content_security_policy
 
 
 _SVELTEKIT_CSP_META_RE = re.compile(

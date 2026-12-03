@@ -57,8 +57,6 @@ class Scheduler(SchedulerBaseWithLegacy):
             fetch_limit=fetch_limit,
             intraday_learning_only=intraday_learning_only,
             skip_scheduling_states=False,
-<<<<<<< HEAD
-=======
         )
 
     def get_queued_cards_without_states(
@@ -81,7 +79,6 @@ class Scheduler(SchedulerBaseWithLegacy):
         """Return fresh counts and retain the queue behind the displayed card."""
         return self.col._backend.rebuild_queued_cards_preserving_current_card(
             current_card_id
->>>>>>> a8cf880ce2907229d2edcadcd6977d855b7954a8
         )
 
     def describe_next_states(self, next_states: SchedulingStates) -> Sequence[str]:

@@ -231,10 +231,6 @@ impl From<anki_proto::deck_config::DeckConfigId> for DeckConfigId {
 
 #[cfg(test)]
 mod tests {
-<<<<<<< HEAD
-<<<<<<< HEAD
-=======
->>>>>>> d4f47c2e4b455695ac737608f5d6565fc9171950
     use std::assert_matches;
 
     use anki_proto::generic::Json;
@@ -617,10 +613,7 @@ mod tests {
 
         let mut retentions: Vec<u32> = response.costs.into_keys().collect();
         retentions.sort_unstable();
-<<<<<<< HEAD
-=======
         // The fork computes the workload graph from 10% (upstream starts at 70%).
->>>>>>> d4f47c2e4b455695ac737608f5d6565fc9171950
         assert_eq!(retentions, (10..=99).collect::<Vec<_>>());
 
         Ok(())
@@ -657,49 +650,7 @@ mod tests {
 
         let result = get_retention_workload(&mut col, vec![1.0; 5], "");
 
-<<<<<<< HEAD
-        assert_matches!(result, Err(AnkiError::InvalidInput { .. }));
-    }
-=======
-    use super::*;
->>>>>>> a8cf880ce2907229d2edcadcd6977d855b7954a8
-
-    #[test]
-    fn update_deck_configs_request_defaults_missing_review_fuzz() {
-        let request = anki_proto::deck_config::UpdateDeckConfigsRequest::default();
-
-        let converted = UpdateDeckConfigsRequest::from(request);
-
-        assert_eq!(
-            converted.review_fuzz_config,
-            StoredReviewFuzzConfig::default()
-        );
-    }
-
-    #[test]
-    fn update_deck_configs_request_preserves_review_fuzz() {
-        let expected = StoredReviewFuzzConfig {
-            enabled: false,
-            base: 2.0,
-            factor_short: 0.3,
-            factor_mid: 0.2,
-            factor_long: 0.1,
-        };
-        let request = anki_proto::deck_config::UpdateDeckConfigsRequest {
-            review_fuzz_enabled: Some(expected.enabled),
-            review_fuzz_base: Some(expected.base),
-            review_fuzz_factor_short: Some(expected.factor_short),
-            review_fuzz_factor_mid: Some(expected.factor_mid),
-            review_fuzz_factor_long: Some(expected.factor_long),
-            ..Default::default()
-        };
-
-        let converted = UpdateDeckConfigsRequest::from(request);
-
-        assert_eq!(converted.review_fuzz_config, expected);
-=======
         // The fork validates the parameter count before building the model.
         assert_matches!(result, Err(AnkiError::InvalidInput { .. }));
->>>>>>> d4f47c2e4b455695ac737608f5d6565fc9171950
     }
 }

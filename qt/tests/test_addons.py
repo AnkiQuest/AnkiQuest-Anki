@@ -12,27 +12,14 @@ from zipfile import ZipFile
 import pytest
 from mock import MagicMock
 
-<<<<<<< HEAD
-<<<<<<< HEAD
 import anki.lang
-from aqt.addons import (
-    AddonManager,
-    ChooseAddonsToUpdateList,
-=======
-=======
-import anki.lang
->>>>>>> d4f47c2e4b455695ac737608f5d6565fc9171950
 import aqt.addons
 from anki.collection import AddonInfo
 from aqt import gui_hooks
 from aqt.addons import (
     AddonManager,
     ChooseAddonsToUpdateDialog,
-<<<<<<< HEAD
->>>>>>> a8cf880ce2907229d2edcadcd6977d855b7954a8
-=======
     ChooseAddonsToUpdateList,
->>>>>>> d4f47c2e4b455695ac737608f5d6565fc9171950
     DownloadError,
     DownloadOk,
     InstallOk,
@@ -41,12 +28,6 @@ from aqt.addons import (
     download_and_install_addon,
     package_name_valid,
 )
-<<<<<<< HEAD
-<<<<<<< HEAD
-from aqt.qt import QApplication, QWidget
-=======
-=======
->>>>>>> d4f47c2e4b455695ac737608f5d6565fc9171950
 from aqt.main import AnkiQt
 from aqt.progress import ProgressManager
 from aqt.qt import (
@@ -369,10 +350,6 @@ def test_update_prompt_waits_for_rwkv_modals_and_closes_before_completion(
         mw.taskman._no_collection_executor.shutdown()
         mw.close()
         app.processEvents()
-<<<<<<< HEAD
->>>>>>> a8cf880ce2907229d2edcadcd6977d855b7954a8
-=======
->>>>>>> d4f47c2e4b455695ac737608f5d6565fc9171950
 
 
 def test_readMinimalManifest():

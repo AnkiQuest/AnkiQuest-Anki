@@ -173,15 +173,7 @@ fn collection_to_tempfile(meta: &Meta, archive: &mut ZipArchive<File>) -> Result
     meta.copy(&mut zip_file, &mut tempfile)
         .with_context(|_| FileIoSnafu {
             path: tempfile.path(),
-<<<<<<< HEAD
-<<<<<<< HEAD
-            op: FileOp::copy(filename),
-=======
             op: FileOp::copy(meta.collection_filename()),
->>>>>>> a8cf880ce2907229d2edcadcd6977d855b7954a8
-=======
-            op: FileOp::copy(meta.collection_filename()),
->>>>>>> d4f47c2e4b455695ac737608f5d6565fc9171950
         })?;
 
     Ok(tempfile)

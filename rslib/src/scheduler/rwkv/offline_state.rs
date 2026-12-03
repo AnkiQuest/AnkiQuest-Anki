@@ -1,8 +1,4 @@
-<<<<<<< HEAD
-// Copyright: Anki Software, LLC and contributors
-=======
 // Copyright: Ankitects Pty Ltd and contributors
->>>>>>> a8cf880ce2907229d2edcadcd6977d855b7954a8
 // License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
 
 //! The file that keeps the offline RWKV state between app starts
@@ -35,10 +31,6 @@ use std::io::Write;
 use std::path::Path;
 use std::path::PathBuf;
 use std::sync::Mutex;
-<<<<<<< HEAD
-use std::time::SystemTime;
-=======
->>>>>>> a8cf880ce2907229d2edcadcd6977d855b7954a8
 
 use super::offline::SelectedOfflineModel;
 use super::offline_engine::Engine;
@@ -83,48 +75,6 @@ pub(super) fn header(model: &SelectedOfflineModel) -> io::Result<String> {
     ))
 }
 
-<<<<<<< HEAD
-/// What a model file looked like when it was hashed: its size and
-/// modification time.
-#[derive(Clone, Copy, PartialEq)]
-struct FileStamp {
-    len: u64,
-    modified: Option<SystemTime>,
-}
-
-impl FileStamp {
-    fn of(path: &Path) -> io::Result<Self> {
-        let metadata = fs::metadata(path)?;
-        Ok(Self {
-            len: metadata.len(),
-            modified: metadata.modified().ok(),
-        })
-    }
-}
-
-/// A model file's size and FNV-1a hash, read once per file.
-///
-/// The model is a file the user supplies, so the hash is cached by path and
-/// the file's stamp. A file replaced in place under the same path is refused:
-/// the loaded engine and the saved state would still belong to the old
-/// model. The caller gives each model file its own path instead.
-fn hash_model(path: &Path) -> io::Result<String> {
-    static HASHED: Mutex<Vec<(PathBuf, FileStamp, String)>> = Mutex::new(Vec::new());
-    let stamp = FileStamp::of(path)?;
-    let mut cached = HASHED.lock().unwrap();
-
-    // known path: reuse the hash, unless the file changed under it
-    if let Some((_, known, hashed)) = cached.iter().find(|(known, ..)| known == path) {
-        if *known != stamp {
-            return Err(io::Error::other(format!(
-                "RWKV model file changed in place: {}; give the new model its own path",
-                path.display()
-            )));
-        }
-        return Ok(hashed.clone());
-    }
-
-=======
 /// A model file's size and FNV-1a hash, read once per file (they don't change
 /// while the app runs).
 fn hash_model(path: &Path) -> io::Result<String> {
@@ -133,52 +83,16 @@ fn hash_model(path: &Path) -> io::Result<String> {
     if let Some((_, hashed)) = cached.iter().find(|(known, _)| known == path) {
         return Ok(hashed.clone());
     }
->>>>>>> a8cf880ce2907229d2edcadcd6977d855b7954a8
     let bytes = fs::read(path)?;
     let mut hash = fnv::FnvHasher::default();
     hash.write(&bytes);
     let hashed = format!("{} {:016x}", bytes.len(), hash.finish());
-<<<<<<< HEAD
-    cached.push((path.to_path_buf(), stamp, hashed.clone()));
-    Ok(hashed)
-}
-
-/// A user-supplied model file replaced in place must not keep the old
-/// model's hash: the saved state would be reused with the new model.
-#[cfg(test)]
-#[test]
-fn model_replaced_in_place_is_refused() -> io::Result<()> {
-    let dir = tempfile::tempdir()?;
-    let path = dir.path().join("model.bin");
-    fs::write(&path, [1u8; 16])?;
-    let first = hash_model(&path)?;
-    assert_eq!(hash_model(&path)?, first);
-
-    // a different model under the same path
-    fs::write(&path, [2u8; 32])?;
-    assert!(hash_model(&path).is_err());
-
-    // the same model under its own path is fine
-    let other = dir.path().join("other.bin");
-    fs::write(&other, [2u8; 32])?;
-    assert_ne!(hash_model(&other)?, first);
-    Ok(())
-}
-
-#[cfg(test)]
-#[test]
-#[cfg_attr(
-    not(rwkv_models),
-    ignore = "needs RWKV model files in qt/aqt/rwkv_inference"
-)]
-=======
     cached.push((path.to_path_buf(), hashed.clone()));
     Ok(hashed)
 }
 
 #[cfg(test)]
 #[test]
->>>>>>> a8cf880ce2907229d2edcadcd6977d855b7954a8
 fn sm72_input_rule_changes_the_saved_state_header() -> io::Result<()> {
     let mut model = SelectedOfflineModel {
         model: super::offline::OfflineModel {

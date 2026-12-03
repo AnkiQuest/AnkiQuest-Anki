@@ -17,64 +17,8 @@ import aqt
 import aqt.sound
 from anki.sound import SoundOrVideoTag
 from anki.utils import is_lin, is_mac, is_win
-from aqt.sound import MpvManager, SimpleProcessPlayer, _packagedCmd, is_audio_file
-
-
-class _ProcessPlayer(SimpleProcessPlayer):
-    def rank_for_tag(self, tag) -> int:
-        return 0
-
-
-class FakeTaskman:
-    def run_on_main(self, fn: Callable[[], None]) -> None:
-        fn()
-
-
-class FakeStdin:
-    closed = False
-
-    def close(self) -> None:
-        self.closed = True
-
-
-class SlowToStopProcess:
-    args = ["player"]
-    returncode = 0
-
-    def __init__(self) -> None:
-        self.stdin = FakeStdin()
-        self.terminated = False
-        self.killed = False
-        self._first_wait = True
-
-    def terminate(self) -> None:
-        self.terminated = True
-
-    def kill(self) -> None:
-        self.killed = True
-
-    def wait(self, timeout: float | None = None) -> int:
-        if timeout == 1 and self._first_wait:
-            self._first_wait = False
-            raise subprocess.TimeoutExpired(self.args, timeout)
-        return self.returncode
-
-
-def test_stopping_slow_player_kills_process(monkeypatch) -> None:
-    monkeypatch.setattr(
-        aqt.sound.gui_hooks, "av_player_did_begin_playing", lambda *_args: None
-    )
-    player = _ProcessPlayer(FakeTaskman())
-    process = SlowToStopProcess()
-    player._process = process
-    player._terminate_flag = True
-
-    player._wait_for_termination(object())
-
-    assert process.terminated
-    assert process.killed
-    assert process.stdin.closed
-    assert player._process is None
+from aqt.sound import MpvManager, _packagedCmd, is_audio_file
+from aqt.taskman import TaskManager
 
 
 def test_is_audio_file_recognizes_common_formats():
@@ -255,17 +199,43 @@ def test_mpv_can_play_generated_wav(generated_wav: Path):
     assert result.returncode == 0, result.stderr.decode()
 
 
+@pytest.fixture
+def taskman() -> TaskManager:
+    mock = MagicMock(spec=TaskManager)
+    mock.run_on_main = lambda cb: cb()
+    return mock
+
+
 @pytest.mark.skipif(is_lin, reason="mpv is not bundled for Linux")
 def test_mpvmanager_can_play_generated_wav(
-    monkeypatch, tmp_path: Path, generated_wav: Path
+    monkeypatch, tmp_path: Path, generated_wav: Path, taskman: TaskManager
 ):
     monkeypatch.setattr(
         MpvManager, "default_argv", MpvManager.default_argv + ["--ao=null", "--vo=null"]
     )
-    mock_mw = MagicMock()
-    mock_mw.taskman.run_in_background.side_effect = (
-        lambda task, on_done=None, **kwargs: task()
+    manager = MpvManager(tmp_path, tmp_path, taskman)
+    try:
+        manager.play(SoundOrVideoTag(filename=str(generated_wav.name)), lambda: None)
+    finally:
+        manager.close()
+
+
+@pytest.mark.skipif(is_lin, reason="mpv is not bundled for Linux")
+def test_mpvmanager_play_restarts_mpv_when_process_has_died(
+    monkeypatch, tmp_path: Path, generated_wav: Path, taskman: TaskManager
+):
+    monkeypatch.setattr(
+        MpvManager, "default_argv", MpvManager.default_argv + ["--ao=null", "--vo=null"]
     )
-    monkeypatch.setattr(aqt, "mw", mock_mw)
-    manager = MpvManager(tmp_path, tmp_path)
-    manager.play(SoundOrVideoTag(filename=str(generated_wav.name)), lambda _: None)
+    manager = MpvManager(tmp_path, tmp_path, taskman)
+    tag = SoundOrVideoTag(filename=str(generated_wav.name))
+    try:
+        manager.play(tag, lambda: None)
+        manager._proc.kill()
+        manager._proc.wait()
+
+        manager.play(tag, lambda: None)
+
+        assert manager.is_running()
+    finally:
+        manager.close()

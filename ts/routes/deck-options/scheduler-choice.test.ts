@@ -1,18 +1,10 @@
-<<<<<<< HEAD
-<<<<<<< HEAD
 // Copyright: Anki Software, LLC and contributors
-=======
-// Copyright: Ankitects Pty Ltd and contributors
->>>>>>> a8cf880ce2907229d2edcadcd6977d855b7954a8
-=======
-// Copyright: Anki Software, LLC and contributors
->>>>>>> d4f47c2e4b455695ac737608f5d6565fc9171950
 // License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
 
 import { DeckConfig_Config, DeckConfig_Config_FsrsVersion } from "@generated/anki/deck_config_pb";
 import { expect, test } from "vitest";
 
-import { dueDateScheduler, scheduler, usesRwkv, withDueDateScheduler, withScheduler } from "./scheduler-choice";
+import { dueDateScheduler, scheduler, withDueDateScheduler, withScheduler } from "./scheduler-choice";
 
 test("existing Instant presets keep their selected due-date scheduler", () => {
     for (const curveEnabled of [false, true]) {
@@ -71,13 +63,4 @@ test("FSRS versions on older presets are read without rewriting their configurat
         expect(scheduler(config)).toBe(version === DeckConfig_Config_FsrsVersion.FOUR ? "fsrs-4" : "fsrs-5");
         expect(config.fsrsVersion).toBe(version);
     }
-});
-
-test("RWKV-Curve and RWKV-Instant presets use RWKV, FSRS presets don't", () => {
-    const preset = (rwkvReviewEnabled: boolean, rwkvReviewInstantOrderEnabled: boolean) =>
-        new DeckConfig_Config({ rwkvReviewEnabled, rwkvReviewInstantOrderEnabled });
-    expect(usesRwkv(preset(false, false))).toBe(false);
-    expect(usesRwkv(preset(true, false))).toBe(true);
-    expect(usesRwkv(preset(false, true))).toBe(true);
-    expect(usesRwkv(preset(true, true))).toBe(true);
 });

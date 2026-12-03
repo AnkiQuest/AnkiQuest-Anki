@@ -6,29 +6,15 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
     import * as tr from "@generated/ftl";
     import { isDesktop } from "@tslib/platform";
 
-<<<<<<< HEAD
-    import DynamicallySlottable from "#lib/components/DynamicallySlottable.svelte";
-    import HelpModal from "#lib/components/HelpModal.svelte";
-    import Item from "#lib/components/Item.svelte";
-    import SettingTitle from "#lib/components/SettingTitle.svelte";
-    import SwitchRow from "#lib/components/SwitchRow.svelte";
-    import TitledContainer from "#lib/components/TitledContainer.svelte";
-    import { type HelpItem, HelpItemScheduler } from "#lib/components/types.js";
-=======
     import DynamicallySlottable from "$lib/components/DynamicallySlottable.svelte";
     import Item from "$lib/components/Item.svelte";
     import Row from "$lib/components/Row.svelte";
     import SwitchRow from "$lib/components/SwitchRow.svelte";
     import TitledContainer from "$lib/components/TitledContainer.svelte";
->>>>>>> a8cf880ce2907229d2edcadcd6977d855b7954a8
 
     import ApplyScheduleModal from "./ApplyScheduleModal.svelte";
     import FsrsOptions from "./FsrsOptions.svelte";
     import GlobalLabel from "./GlobalLabel.svelte";
-<<<<<<< HEAD
-    import type { DeckOptionsState } from "./lib";
-    import SchedulerOptions from "./SchedulerOptions.svelte";
-=======
     import { type DeckOptionsState, ValueTab } from "./lib";
     import RwkvForecast from "./RwkvForecast.svelte";
     import MaximumIntervalInputRow from "./MaximumIntervalInputRow.svelte";
@@ -38,7 +24,6 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
     import SchedulerRetention from "./SchedulerRetention.svelte";
     import { schedulerCardOrder } from "./scheduler-choice";
     import Warning from "./Warning.svelte";
->>>>>>> a8cf880ce2907229d2edcadcd6977d855b7954a8
 
     export let state: DeckOptionsState;
     export let study = false;
@@ -89,75 +74,6 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
     $: if (!$fsrs) {
         newlyEnabled = true;
     }
-<<<<<<< HEAD
-
-    const settings = {
-        fsrs: {
-            title: "FSRS",
-            help: tr.deckConfigFsrsTooltip(),
-            url: HelpPage.DeckOptions.fsrs,
-            global: true,
-        },
-        // the desktop fork's scheduler choice (RWKV-Instant, RWKV-Curve, FSRS)
-        review: {
-            title: tr.deckConfigSchedulerReview(),
-            help: [
-                "### RWKV",
-                tr.deckConfigRwkvDescription(),
-                "### FSRS",
-                tr.deckConfigFsrsDescription(),
-            ].join("\n\n"),
-            url: HelpPage.DeckOptions.fsrs,
-        },
-        dueDates: {
-            title: tr.deckConfigSchedulerDueDates(),
-            help: tr.deckConfigSchedulerDueDatesDescription(),
-        },
-        desiredRetention: {
-            title: tr.deckConfigDesiredRetention(),
-            help:
-                tr.deckConfigDesiredRetentionTooltip() +
-                "\n\n" +
-                tr.deckConfigDesiredRetentionTooltip2(),
-            sched: HelpItemScheduler.FSRS,
-        },
-        modelParams: {
-            title: tr.deckConfigWeights(),
-            help:
-                tr.deckConfigWeightsTooltip2() +
-                "\n\n" +
-                tr.deckConfigComputeOptimalWeightsTooltip2(),
-            sched: HelpItemScheduler.FSRS,
-        },
-        rescheduleCardsOnChange: {
-            title: tr.deckConfigRescheduleCardsOnChange(),
-            help: tr.deckConfigRescheduleCardsOnChangeTooltip(),
-            sched: HelpItemScheduler.FSRS,
-            global: true,
-        },
-        healthCheck: {
-            title: tr.deckConfigHealthCheck(),
-            help:
-                tr.deckConfigAffectsEntireCollection() +
-                "\n\n" +
-                tr.deckConfigHealthCheckTooltip1() +
-                "\n\n" +
-                tr.deckConfigHealthCheckTooltip2(),
-            sched: HelpItemScheduler.FSRS,
-            global: true,
-        },
-    };
-    const helpSections: HelpItem[] = Object.values(settings);
-
-    let modal: Modal;
-    let carousel: Carousel;
-
-    function openHelpModal(index: number): void {
-        modal.show();
-        carousel.to(index);
-    }
-=======
->>>>>>> a8cf880ce2907229d2edcadcd6977d855b7954a8
 </script>
 
 <Row class="row-columns">
@@ -182,20 +98,6 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
                 </SwitchRow>
             </Item>
 
-<<<<<<< HEAD
-        {#if !$fsrs}
-            <p class="scheduler-disabled">{tr.deckConfigSchedulerDisabled()}</p>
-        {/if}
-
-        <!-- Writes the preset's RWKV fields, which sync with the desktop fork. -->
-        <SchedulerOptions
-            {state}
-            onSelect={() => fsrs.set(true)}
-            openHelp={(key) => openHelpModal(Object.keys(settings).indexOf(key))}
-        />
-
-        {#if $fsrs}
-=======
             {#if !$fsrs}
                 <p class="scheduler-disabled">{tr.deckConfigSchedulerDisabled()}</p>
             {/if}
@@ -273,7 +175,6 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
     {:else if card === "fsrs" && ($fsrs || $config.rwkvReviewEnabled)}
         <!-- The simulator's embedded controls also need a slot-host context. -->
         <DynamicallySlottable slotHost={Item} api={{}}>
->>>>>>> a8cf880ce2907229d2edcadcd6977d855b7954a8
             <FsrsOptions
                 {state}
                 {study}
@@ -286,13 +187,6 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
                 openSchedulerHelp={(key) => schedulerHelp.open(key)}
                 {onPresetChange}
             />
-<<<<<<< HEAD
-        {/if}
-    </DynamicallySlottable>
-</TitledContainer>
-
-<style>
-=======
         </DynamicallySlottable>
     {/if}
 {/each}
@@ -310,7 +204,6 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
         gap: 0.25rem;
     }
 
->>>>>>> a8cf880ce2907229d2edcadcd6977d855b7954a8
     .scheduler-disabled {
         color: var(--fg-subtle);
         font-size: 0.8rem;
