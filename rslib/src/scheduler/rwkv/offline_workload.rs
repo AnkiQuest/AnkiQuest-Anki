@@ -50,9 +50,10 @@ const ANSWER_SQL: &str = "select id, ease, time from revlog where ease between 1
 type WorkloadResult = std::result::Result<Vec<u8>, String>;
 
 enum WorkloadState {
-    Running(mpsc::Receiver<WorkloadResult>),
-    Finished(Option<WorkloadResult>),
+    Running,
+    Finished(WorkloadResult),
     Stopped,
+    Claimed,
 }
 
 #[derive(Default)]
@@ -63,44 +64,75 @@ struct WorkloadProgress {
 
 struct Workload {
     progress: Arc<Mutex<WorkloadProgress>>,
+    result: mpsc::Receiver<WorkloadResult>,
     state: WorkloadState,
 }
 
 impl Workload {
-    fn poll(&mut self) -> &mut WorkloadState {
-        if let WorkloadState::Running(receiver) = &self.state {
-            match receiver.try_recv() {
-                Ok(result) => self.state = WorkloadState::Finished(Some(result)),
+    fn poll(&mut self) -> &WorkloadState {
+        if matches!(self.state, WorkloadState::Running) {
+            match self.result.try_recv() {
+                Ok(result) => self.state = WorkloadState::Finished(result),
                 Err(mpsc::TryRecvError::Disconnected) => self.state = WorkloadState::Stopped,
                 Err(mpsc::TryRecvError::Empty) => {}
             }
         }
-        &mut self.state
+        &self.state
+    }
+
+    fn claim(&mut self) -> WorkloadState {
+        if matches!(self.poll(), WorkloadState::Running) {
+            WorkloadState::Running
+        } else {
+            std::mem::replace(&mut self.state, WorkloadState::Claimed)
+        }
     }
 
     fn cancel(&mut self) {
-        if matches!(self.poll(), WorkloadState::Running(_)) {
+        if matches!(self.poll(), WorkloadState::Running) {
             self.progress.lock().unwrap().cancelled = true;
         }
     }
 }
 
-/// Keep an unclaimed result across a reopen of its own collection. On
-/// unload the receiver is dropped, so a detached worker cannot publish into
-/// the next job for the same path.
-static WORKLOADS: LazyLock<Mutex<HashMap<PathBuf, Workload>>> =
-    LazyLock::new(|| Mutex::new(HashMap::new()));
+#[derive(Default)]
+struct Workloads {
+    /// An unclaimed result survives a reopen of its own collection.
+    by_collection: HashMap<PathBuf, Workload>,
+    /// Unloaded workers can still hold their runtime until they exit.
+    draining: Vec<mpsc::Receiver<WorkloadResult>>,
+}
+
+impl Workloads {
+    fn busy(&mut self) -> bool {
+        self.draining.retain(|receiver| loop {
+            match receiver.try_recv() {
+                Ok(_) => {}
+                Err(mpsc::TryRecvError::Empty) => return true,
+                Err(mpsc::TryRecvError::Disconnected) => return false,
+            }
+        });
+        !self.draining.is_empty()
+            || self
+                .by_collection
+                .values_mut()
+                .any(|workload| matches!(workload.poll(), WorkloadState::Running))
+    }
+}
+
+static WORKLOADS: LazyLock<Mutex<Workloads>> = LazyLock::new(|| Mutex::new(Workloads::default()));
 
 struct WorkloadWorker {
     progress: Arc<Mutex<WorkloadProgress>>,
     result: mpsc::Sender<WorkloadResult>,
+    interrupted: String,
 }
 
 impl WorkloadWorker {
     fn report(&self, current: u32, total: u32) -> io::Result<()> {
         let mut progress = self.progress.lock().unwrap();
         if progress.cancelled {
-            return Err(io::Error::other("RWKV workload simulation interrupted"));
+            return Err(io::Error::other(self.interrupted.clone()));
         }
         progress.counts = ComputeRetentionProgress { current, total };
         Ok(())
@@ -111,20 +143,28 @@ type Progress<'a> = &'a mut dyn FnMut(u32, u32) -> io::Result<()>;
 type Job = Box<dyn FnOnce(&Engine, Progress) -> io::Result<Vec<u8>> + Send>;
 
 impl Collection {
-    fn register_workload(&self) -> WorkloadWorker {
+    fn register_workload(&self) -> Result<WorkloadWorker> {
+        let mut workloads = WORKLOADS.lock().unwrap();
+        require!(
+            !workloads.busy(),
+            "{}",
+            self.tr.deck_config_rwkv_workload_busy()
+        );
         let (sender, receiver) = mpsc::channel();
         let progress = Arc::<Mutex<WorkloadProgress>>::default();
-        WORKLOADS.lock().unwrap().insert(
+        workloads.by_collection.insert(
             self.col_path.clone(),
             Workload {
                 progress: Arc::clone(&progress),
-                state: WorkloadState::Running(receiver),
+                result: receiver,
+                state: WorkloadState::Running,
             },
         );
-        WorkloadWorker {
+        Ok(WorkloadWorker {
             progress,
             result: sender,
-        }
+            interrupted: self.tr.deck_config_rwkv_workload_interrupted().into_owned(),
+        })
     }
 
     /// Without RWKV-Curve's model (RWKV-Instant alone runs the size's
@@ -139,12 +179,9 @@ impl Collection {
         request: SimulateFsrsReviewRequest,
     ) -> Result<()> {
         require!(
-            !WORKLOADS
-                .lock()
-                .unwrap()
-                .values_mut()
-                .any(|workload| matches!(workload.poll(), WorkloadState::Running(_))),
-            "an RWKV workload simulation is already running"
+            !WORKLOADS.lock().unwrap().busy(),
+            "{}",
+            self.tr.deck_config_rwkv_workload_busy()
         );
         if !self.rwkv_offline_workload_available() {
             invalid_input!("{}", self.tr.deck_config_rwkv_workload_needs_curve());
@@ -153,7 +190,7 @@ impl Collection {
             self.state.rwkv_offline = self.rwkv_offline_take_built();
         }
         let Some(mut runtime) = self.state.rwkv_offline.take() else {
-            invalid_input!("RWKV is not ready yet. Try again once it is ready.");
+            invalid_input!("{}", self.tr.deck_config_rwkv_workload_wait());
         };
         let job = self
             .rwkv_offline_sync_history(&mut runtime)
@@ -167,10 +204,18 @@ impl Collection {
                     self.state.rwkv_offline = Some(runtime);
                 }
                 let _job = other?;
-                invalid_input!("RWKV is being rebuilt. Try again once it is ready.");
+                invalid_input!("{}", self.tr.deck_config_rwkv_workload_rebuilding());
             }
         };
-        let worker = self.register_workload();
+        // Another collection may have unloaded a simulation while this one
+        // prepared its inputs. Reserve the worker before lending the runtime.
+        let worker = match self.register_workload() {
+            Ok(worker) => worker,
+            Err(error) => {
+                self.state.rwkv_offline = Some(runtime);
+                return Err(error);
+            }
+        };
         let handle = std::thread::spawn(move || -> Result<Box<RwkvOfflineRuntime>> {
             let started = Instant::now();
             let mut progress = |done, total| worker.report(done, total);
@@ -201,39 +246,48 @@ impl Collection {
             self.state.rwkv_offline = self.rwkv_offline_take_built();
         }
         let mut workloads = WORKLOADS.lock().unwrap();
-        let result = match workloads.get_mut(&self.col_path).map(Workload::poll) {
-            Some(WorkloadState::Running(_)) => return Ok(Default::default()),
-            Some(WorkloadState::Finished(result)) => result.take(),
-            Some(state @ WorkloadState::Stopped) => {
-                *state = WorkloadState::Finished(None);
-                Some(Err(self
-                    .tr
-                    .deck_config_rwkv_workload_stopped()
-                    .into_owned()))
+        let result = match workloads
+            .by_collection
+            .get_mut(&self.col_path)
+            .map(Workload::claim)
+        {
+            Some(WorkloadState::Running) => return Ok(Default::default()),
+            Some(WorkloadState::Finished(result)) => result,
+            Some(WorkloadState::Stopped) => {
+                Err(self.tr.deck_config_rwkv_workload_stopped().into_owned())
             }
-            None => None,
+            Some(WorkloadState::Claimed) => {
+                Err(self.tr.deck_config_rwkv_workload_claimed().into_owned())
+            }
+            None => Err(self.tr.deck_config_rwkv_workload_not_started().into_owned()),
         };
         let mut out = RwkvOfflineWorkloadResultResponse {
             done: true,
             ..Default::default()
         };
         match result {
-            Some(Ok(bytes)) => out.result = bytes,
-            Some(Err(error)) => out.error = error,
-            None => out.error = "RWKV workload simulation has not been started".into(),
+            Ok(bytes) => out.result = bytes,
+            Err(error) => out.error = error,
         }
         Ok(out)
     }
 
     pub(crate) fn rwkv_offline_workload_cancel(&mut self) {
-        if let Some(workload) = WORKLOADS.lock().unwrap().get_mut(&self.col_path) {
+        if let Some(workload) = WORKLOADS
+            .lock()
+            .unwrap()
+            .by_collection
+            .get_mut(&self.col_path)
+        {
             workload.cancel();
         }
     }
 
     pub(super) fn rwkv_offline_workload_unload(&mut self) {
-        if let Some(mut workload) = WORKLOADS.lock().unwrap().remove(&self.col_path) {
+        let mut workloads = WORKLOADS.lock().unwrap();
+        if let Some(mut workload) = workloads.by_collection.remove(&self.col_path) {
             workload.cancel();
+            workloads.draining.push(workload.result);
         }
     }
 
@@ -241,6 +295,7 @@ impl Collection {
         WORKLOADS
             .lock()
             .unwrap()
+            .by_collection
             .get(&self.col_path)
             .map(|workload| workload.progress.lock().unwrap().counts)
             .unwrap_or_default()
@@ -903,11 +958,56 @@ mod tests {
     use crate::collection::CollectionBuilder;
     use crate::tests::open_fs_test_collection;
 
+    // Admission is process-wide. Other profiles in a test use the same gate.
+    static SIMULATION: Mutex<()> = Mutex::new(());
+
+    #[test]
+    fn a_start_waits_until_an_unloaded_worker_disconnects() -> Result<()> {
+        let _guard = SIMULATION.lock().unwrap_or_else(|err| err.into_inner());
+        let (mut owner, _dir1) = open_fs_test_collection("rwkv-workload-drain");
+        let (mut other, _dir2) = open_fs_test_collection("rwkv-workload-start-after-drain");
+        let worker = owner.register_workload()?;
+        let (proceed, wait) = mpsc::channel();
+        let (sent, received) = mpsc::channel();
+        let handle = std::thread::spawn(move || {
+            wait.recv().unwrap();
+            let error = worker.report(1, 2).unwrap_err();
+            let _ = worker.result.send(Err(error.to_string()));
+            sent.send(()).unwrap();
+            wait.recv().unwrap();
+            drop(worker);
+        });
+
+        owner.rwkv_unload_offline();
+        let before = other
+            .rwkv_offline_workload_start(Default::default())
+            .unwrap_err();
+        proceed.send(()).unwrap();
+        received.recv().unwrap();
+        let after_send = other
+            .rwkv_offline_workload_start(Default::default())
+            .unwrap_err();
+        proceed.send(()).unwrap();
+        handle.join().unwrap();
+        let after_exit = other
+            .rwkv_offline_workload_start(Default::default())
+            .unwrap_err();
+
+        let busy = other.tr.deck_config_rwkv_workload_busy();
+        assert!(error_detail(&before).contains(busy.as_ref()));
+        assert!(error_detail(&after_send).contains(busy.as_ref()));
+        assert!(
+            error_detail(&after_exit).contains(other.tr.deck_config_rwkv_workload_wait().as_ref())
+        );
+        Ok(())
+    }
+
     #[test]
     fn another_collection_cannot_read_or_cancel_a_workload() -> Result<()> {
+        let _guard = SIMULATION.lock().unwrap_or_else(|err| err.into_inner());
         let (mut owner, _dir1) = open_fs_test_collection("rwkv-workload-owner");
         let (mut other, _dir2) = open_fs_test_collection("rwkv-workload-other");
-        let worker = owner.register_workload();
+        let worker = owner.register_workload()?;
         worker.report(2, 7)?;
         let other_progress = other.rwkv_offline_workload_progress();
         other.rwkv_offline_workload_cancel();
@@ -924,27 +1024,38 @@ mod tests {
         assert_eq!((other_progress.current, other_progress.total), (0, 0));
         assert_eq!((owner_progress.current, owner_progress.total), (2, 7));
         assert!(other_result.done && other_result.result.is_empty());
-        assert!(!other_result.error.is_empty());
+        assert_eq!(
+            other_result.error,
+            other.tr.deck_config_rwkv_workload_not_started()
+        );
         assert_eq!(owner_result.result, vec![7, 8, 9]);
-        assert!(delivered.done && !delivered.error.is_empty());
+        assert!(delivered.done);
+        assert_eq!(
+            delivered.error,
+            owner.tr.deck_config_rwkv_workload_claimed()
+        );
         Ok(())
     }
 
     #[test]
     fn an_unloaded_worker_cannot_deliver_into_a_replacement_simulation() -> Result<()> {
+        let _guard = SIMULATION.lock().unwrap_or_else(|err| err.into_inner());
         let (mut owner, _dir) = open_fs_test_collection("rwkv-workload-unload");
-        let old_worker = owner.register_workload();
+        let old_worker = owner.register_workload()?;
         old_worker.report(2, 7)?;
         owner.rwkv_unload_offline();
-        let worker = owner.register_workload();
-        worker.report(1, 4)?;
         assert!(old_worker.report(7, 7).is_err());
-        assert!(old_worker.result.send(Ok(vec![1])).is_err());
+        old_worker.result.send(Ok(vec![1])).unwrap();
+        assert!(owner.register_workload().is_err());
+        drop(old_worker);
+        let worker = owner.register_workload()?;
+        worker.report(1, 4)?;
         let progress = owner.rwkv_offline_workload_progress();
         assert_eq!((progress.current, progress.total), (1, 4));
         assert!(!owner.rwkv_offline_workload_result()?.done);
         owner.rwkv_offline_workload_cancel();
         let error = worker.report(2, 4).unwrap_err().to_string();
+        assert_eq!(error, owner.tr.deck_config_rwkv_workload_interrupted());
         worker.result.send(Err(error.clone())).unwrap();
         assert_eq!(owner.rwkv_offline_workload_result()?.error, error);
         owner.rwkv_offline_workload_unload();
@@ -953,13 +1064,14 @@ mod tests {
 
     #[test]
     fn a_reopened_collection_can_claim_only_its_own_finished_result() -> Result<()> {
+        let _guard = SIMULATION.lock().unwrap_or_else(|err| err.into_inner());
         let (owner, _dir1) = open_fs_test_collection("rwkv-workload-reopen");
         let (mut other, _dir2) = open_fs_test_collection("rwkv-workload-alongside");
-        let worker = owner.register_workload();
+        let worker = owner.register_workload()?;
         let path = owner.col_path.clone();
         owner.close(None)?;
         worker.result.send(Ok(vec![1])).unwrap();
-        let other_worker = other.register_workload();
+        let other_worker = other.register_workload()?;
         other_worker.result.send(Ok(vec![2])).unwrap();
         let mut owner = CollectionBuilder::new(path)
             .with_desktop_media_paths()
@@ -973,8 +1085,9 @@ mod tests {
 
     #[test]
     fn losing_the_worker_finishes_its_own_simulation() -> Result<()> {
+        let _guard = SIMULATION.lock().unwrap_or_else(|err| err.into_inner());
         let (mut owner, _dir) = open_fs_test_collection("rwkv-workload-stopped");
-        drop(owner.register_workload());
+        drop(owner.register_workload()?);
         let result = owner.rwkv_offline_workload_result()?;
         assert!(result.done && result.result.is_empty());
         assert_eq!(result.error, owner.tr.deck_config_rwkv_workload_stopped());
