@@ -5,9 +5,9 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
 <script lang="ts">
     import * as tr from "@generated/ftl";
 
-    import RevertButton from "$lib/components/RevertButton.svelte";
-    import SettingTitle from "$lib/components/SettingTitle.svelte";
-    import SpinBox from "$lib/components/SpinBox.svelte";
+    import RevertButton from "#lib/components/RevertButton.svelte";
+    import SettingTitle from "#lib/components/SettingTitle.svelte";
+    import SpinBox from "#lib/components/SpinBox.svelte";
     import InlineNumber from "./InlineNumber.svelte";
 
     export let reviews: number;

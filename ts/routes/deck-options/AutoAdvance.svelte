@@ -20,7 +20,7 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
     import { answerChoices, questionActionChoices } from "./choices";
     import type { DeckOptionsState } from "./lib";
     import InlineNumber from "./InlineNumber.svelte";
-    import Choice from "$lib/components/EnumSelector.svelte";
+    import Choice from "#lib/components/EnumSelector.svelte";
     import SpinBoxFloatRow from "./SpinBoxFloatRow.svelte";
 
     export let state: DeckOptionsState;

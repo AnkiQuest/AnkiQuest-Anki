@@ -19,10 +19,10 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
     import * as tr from "@generated/ftl";
     import { runWithBackendProgress } from "@tslib/progress";
 
-    import SettingTitle from "$lib/components/SettingTitle.svelte";
-    import SwitchRow from "$lib/components/SwitchRow.svelte";
-    import Row from "$lib/components/Row.svelte";
-    import TitledContainer from "$lib/components/TitledContainer.svelte";
+    import SettingTitle from "#lib/components/SettingTitle.svelte";
+    import SwitchRow from "#lib/components/SwitchRow.svelte";
+    import Row from "#lib/components/Row.svelte";
+    import TitledContainer from "#lib/components/TitledContainer.svelte";
 
     import GlobalLabel from "./GlobalLabel.svelte";
     import {

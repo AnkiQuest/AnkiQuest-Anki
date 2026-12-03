@@ -6,7 +6,7 @@ License: GNU AGPL, version 3 or later
     import * as tr from "@generated/ftl";
     import { createLocaleNumberFormat, withoutUnicodeIsolation } from "@tslib/i18n";
 
-    import Switch from "$lib/components/Switch.svelte";
+    import Switch from "#lib/components/Switch.svelte";
 
     import type { DeckOptionsState } from "./lib";
     import {

@@ -84,6 +84,7 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
         resetIOImage,
     } from "../image-occlusion/mask-editor";
     import { ChangeTimer } from "#lib/editable/change-timer.js";
+    import { commitCurrentComposition } from "#lib/sveltelib/composition.js";
     import { clearableArray } from "./destroyable";
     import DuplicateLink from "./DuplicateLink.svelte";
     import EditorToolbar from "./editor-toolbar";

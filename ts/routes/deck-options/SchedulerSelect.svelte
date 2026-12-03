@@ -5,8 +5,8 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
 <script lang="ts">
     import * as tr from "@generated/ftl";
 
-    import ConfigInput from "$lib/components/ConfigInput.svelte";
-    import type { Choice } from "$lib/components/EnumSelector.svelte";
+    import ConfigInput from "#lib/components/ConfigInput.svelte";
+    import type { Choice } from "#lib/components/EnumSelector.svelte";
     import SchedulerHelpButton from "./SchedulerHelpButton.svelte";
 
     type T = $$Generic;

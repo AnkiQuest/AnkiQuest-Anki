@@ -7,18 +7,18 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
     import { HelpPage } from "@tslib/help-page";
     import type Carousel from "bootstrap/js/dist/carousel";
     import type Modal from "bootstrap/js/dist/modal";
-    import DynamicallySlottable from "$lib/components/DynamicallySlottable.svelte";
-    import HelpModal from "$lib/components/HelpModal.svelte";
-    import SettingTitle from "$lib/components/SettingTitle.svelte";
-    import SwitchRow from "$lib/components/SwitchRow.svelte";
+    import DynamicallySlottable from "#lib/components/DynamicallySlottable.svelte";
+    import HelpModal from "#lib/components/HelpModal.svelte";
+    import SettingTitle from "#lib/components/SettingTitle.svelte";
+    import SwitchRow from "#lib/components/SwitchRow.svelte";
     import GlobalLabel from "./GlobalLabel.svelte";
-    import Item from "$lib/components/Item.svelte";
-    import TitledContainer from "$lib/components/TitledContainer.svelte";
+    import Item from "#lib/components/Item.svelte";
+    import TitledContainer from "#lib/components/TitledContainer.svelte";
     import type { DeckOptionsState } from "./lib";
     import SpinBoxFloatRow from "./SpinBoxFloatRow.svelte";
     import Warning from "./Warning.svelte";
     import EasyDaysInput from "./EasyDaysInput.svelte";
-    import { type HelpItem, HelpItemScheduler } from "$lib/components/types";
+    import { type HelpItem, HelpItemScheduler } from "#lib/components/types.js";
 
     export let state: DeckOptionsState;
     export let study = false;

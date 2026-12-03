@@ -14,8 +14,8 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
     import * as tr from "@generated/ftl";
     import { onMount } from "svelte";
     import type { Readable } from "svelte/store";
-    import Choice from "$lib/components/EnumSelector.svelte";
-    import TitledContainer from "$lib/components/TitledContainer.svelte";
+    import Choice from "#lib/components/EnumSelector.svelte";
+    import TitledContainer from "#lib/components/TitledContainer.svelte";
     import { readDisplayOrderSettings } from "./display-order-settings";
     import type { DeckOptionsState } from "./lib";
     import {

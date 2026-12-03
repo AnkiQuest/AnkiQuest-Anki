@@ -8,8 +8,8 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
     import type Carousel from "bootstrap/js/dist/carousel";
     import type Modal from "bootstrap/js/dist/modal";
 
-    import HelpModal from "$lib/components/HelpModal.svelte";
-    import { type HelpItem, HelpItemScheduler } from "$lib/components/types";
+    import HelpModal from "#lib/components/HelpModal.svelte";
+    import { type HelpItem, HelpItemScheduler } from "#lib/components/types.js";
 
     export let title: string;
     export let fsrs: boolean;

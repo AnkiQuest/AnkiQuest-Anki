@@ -5,9 +5,9 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
 <script lang="ts">
     import * as tr from "@generated/ftl";
 
-    import type { Choice } from "$lib/components/EnumSelector.svelte";
-    import EnumSelector from "$lib/components/EnumSelector.svelte";
-    import Item from "$lib/components/Item.svelte";
+    import type { Choice } from "#lib/components/EnumSelector.svelte";
+    import EnumSelector from "#lib/components/EnumSelector.svelte";
+    import Item from "#lib/components/Item.svelte";
 
     import type { DeckOptionsState } from "./lib";
     import {

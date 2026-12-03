@@ -52,11 +52,11 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
         type DeckConfig,
         type DeckConfig_Config,
     } from "@generated/anki/deck_config_pb";
-    import SwitchRow from "$lib/components/SwitchRow.svelte";
+    import SwitchRow from "#lib/components/SwitchRow.svelte";
     import GlobalLabel from "./GlobalLabel.svelte";
     import SpinBoxFloatRow from "./SpinBoxFloatRow.svelte";
     import { reviewOrderChoices } from "./choices";
-    import EnumSelectorRow from "$lib/components/EnumSelectorRow.svelte";
+    import EnumSelectorRow from "#lib/components/EnumSelectorRow.svelte";
     import EasyDaysInput from "./EasyDaysInput.svelte";
     import Warning from "./Warning.svelte";
     import { ComputeRetentionProgress } from "@generated/anki/collection_pb";

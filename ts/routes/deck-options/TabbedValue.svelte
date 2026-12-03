@@ -8,7 +8,7 @@
     component's value. Whenever it's deactivated, its setter is called with its
     disabledValue. */
     import type { ValueTab } from "./lib";
-    import EnumSelector from "$lib/components/EnumSelector.svelte";
+    import EnumSelector from "#lib/components/EnumSelector.svelte";
 
     export let tabs: ValueTab[];
     export let value: number;

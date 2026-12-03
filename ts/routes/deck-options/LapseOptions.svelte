@@ -9,17 +9,17 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
     import type Carousel from "bootstrap/js/dist/carousel";
     import type Modal from "bootstrap/js/dist/modal";
 
-    import DynamicallySlottable from "$lib/components/DynamicallySlottable.svelte";
-    import EnumSelectorRow from "$lib/components/EnumSelectorRow.svelte";
-    import HelpModal from "$lib/components/HelpModal.svelte";
-    import Item from "$lib/components/Item.svelte";
-    import SettingTitle from "$lib/components/SettingTitle.svelte";
-    import SwitchRow from "$lib/components/SwitchRow.svelte";
-    import TitledContainer from "$lib/components/TitledContainer.svelte";
-    import { type HelpItem, HelpItemScheduler } from "$lib/components/types";
+    import DynamicallySlottable from "#lib/components/DynamicallySlottable.svelte";
+    import EnumSelectorRow from "#lib/components/EnumSelectorRow.svelte";
+    import HelpModal from "#lib/components/HelpModal.svelte";
+    import Item from "#lib/components/Item.svelte";
+    import SettingTitle from "#lib/components/SettingTitle.svelte";
+    import SwitchRow from "#lib/components/SwitchRow.svelte";
+    import TitledContainer from "#lib/components/TitledContainer.svelte";
+    import { type HelpItem, HelpItemScheduler } from "#lib/components/types.js";
 
     import { leechChoices, reviewMixChoices, reviewOrderChoices } from "./choices";
-    import Choice from "$lib/components/EnumSelector.svelte";
+    import Choice from "#lib/components/EnumSelector.svelte";
     import InlineNumber from "./InlineNumber.svelte";
     import StepsInput from "./StepsInput.svelte";
     import {

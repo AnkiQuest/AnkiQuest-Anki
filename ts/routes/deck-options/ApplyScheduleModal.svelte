@@ -5,10 +5,10 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
 <script lang="ts">
     import * as tr from "@generated/ftl";
 
-    import CheckBox from "$lib/components/CheckBox.svelte";
-    import Modal from "$lib/components/Modal.svelte";
-    import Icon from "$lib/components/Icon.svelte";
-    import { mdiCopy } from "$lib/components/icons";
+    import CheckBox from "#lib/components/CheckBox.svelte";
+    import Modal from "#lib/components/Modal.svelte";
+    import Icon from "#lib/components/Icon.svelte";
+    import { mdiCopy } from "#lib/components/icons.js";
 
     import { defaultScheduleCopyOptions } from "./apply-schedule";
     import { commitEditing, type DeckOptionsState } from "./lib";

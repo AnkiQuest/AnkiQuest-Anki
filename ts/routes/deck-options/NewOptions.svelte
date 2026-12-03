@@ -18,7 +18,7 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
     import { type HelpItem, HelpItemScheduler } from "#lib/components/types.js";
 
     import { newInsertOrderChoices } from "./choices";
-    import Choice from "$lib/components/EnumSelector.svelte";
+    import Choice from "#lib/components/EnumSelector.svelte";
     import InlineNumber from "./InlineNumber.svelte";
     import StepsInput from "./StepsInput.svelte";
     import StudySelection from "./StudySelection.svelte";
