@@ -167,14 +167,6 @@ enum BuildState {
 }
 
 impl BuildState {
-    /// Undo or reopening can discard a ready runtime. A pending retry or
-    /// terminal failure keeps its budget across polls.
-    fn needs_runtime(&mut self) {
-        if *self == Self::Ready {
-            *self = Self::Building;
-        }
-    }
-
     fn status(&self) -> (ModelState, String) {
         match self {
             Self::Building | Self::Retrying => (ModelState::Building, String::new()),
@@ -237,12 +229,13 @@ impl Collection {
         if self.state.rwkv_offline.is_some() {
             return BuildState::Ready.status();
         }
-        let mut models = REGISTERED_MODELS.lock().unwrap();
-        let Some(model) = models.get_mut(&self.col_path) else {
-            return (ModelState::NoModel, String::new());
-        };
-        model.state.needs_runtime();
-        model.state.status()
+        let models = REGISTERED_MODELS.lock().unwrap();
+        match models.get(&self.col_path).map(|model| &model.state) {
+            None => (ModelState::NoModel, String::new()),
+            // A reopened collection has no local runtime until it rebuilds.
+            Some(BuildState::Ready) => BuildState::Building.status(),
+            Some(state) => state.status(),
+        }
     }
 
     fn calibration_error(&self) -> Option<String> {
@@ -2039,6 +2032,14 @@ impl Collection {
             .is_some_and(|build| build.collection == self.col_path)
         {
             return Ok(0);
+        }
+        if let Some(model) = REGISTERED_MODELS
+            .lock()
+            .unwrap()
+            .get_mut(&self.col_path)
+            .filter(|model| model.state == BuildState::Ready)
+        {
+            model.state = BuildState::Building;
         }
         // Only the identity is read here; the states are loaded on the thread.
         let state_path = self.rwkv_offline_state_path();
