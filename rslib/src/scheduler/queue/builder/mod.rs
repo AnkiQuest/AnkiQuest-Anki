@@ -181,6 +181,7 @@ pub(super) struct QueueSortOptions {
 #[derive(Debug)]
 pub(super) struct QueueBuilder {
     pub(super) new: Vec<NewCard>,
+    gathers_suspended_cards: bool,
     pub(super) review: Vec<DueCard>,
     pub(super) learning: Vec<DueCard>,
     pub(super) day_learning: Vec<DueCard>,
@@ -334,6 +335,7 @@ impl QueueBuilder {
 
         Ok(QueueBuilder {
             new: Vec::new(),
+            gathers_suspended_cards: false,
             review: Vec::new(),
             learning: Vec::new(),
             day_learning: Vec::new(),
@@ -638,11 +640,12 @@ impl QueueBuilder {
             current_learning_cutoff: now,
             shown_top_card: None,
             non_news_sorted_by_retrievability: shared_r_sort,
-            new_cards_gathered_by_field: matches!(
-                self.context.sort_options.new_gather_priority,
-                NewCardGatherPriority::NoteFieldAscending
-                    | NewCardGatherPriority::NoteFieldDescending
-            ),
+            new_cards_depend_on_notes: self.gathers_suspended_cards
+                || matches!(
+                    self.context.sort_options.new_gather_priority,
+                    NewCardGatherPriority::NoteFieldAscending
+                        | NewCardGatherPriority::NoteFieldDescending
+                ),
             deferred_rwkv_reviews: self.deferred_rwkv_reviews,
             rwkv_review_headroom,
             next_review_step_due: None,

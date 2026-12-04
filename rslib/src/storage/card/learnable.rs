@@ -3,19 +3,28 @@
 
 use std::collections::HashMap;
 
+use anki_proto::search::search_node::Rating as RevlogRating;
 use rusqlite::Row;
 
 use super::row_to_new_card;
 use super::NewCardSorting;
+use crate::card::CardQueue;
+use crate::deckconfig::NewCardGatherPriority;
 use crate::deckconfig::SuspendedCardOrder;
 use crate::prelude::*;
+use crate::revlog::RevlogReviewKind;
 use crate::scheduler::queue::NewCard;
 use crate::scheduler::timing::SchedTimingToday;
 use crate::storage::comma_separated_ids;
 use crate::storage::SqliteStorage;
 
-/// Suspended candidates keep their queue until answered. A sibling buried by
-/// an answer today must therefore be excluded without changing its queue.
+const SECS_PER_DAY: i64 = 86_400;
+// A filtered review with zero ease factor did not reschedule the card.
+const CRAMMING_EASE_FACTOR: u32 = 0;
+
+/// A suspended card with the leech tag stays out until that tag is removed.
+/// Other candidates keep their suspended queue until answered, so a sibling
+/// buried by an answer today is excluded without changing its queue.
 pub(crate) fn learnable_suspended_filter(
     scope: impl Iterator<Item = DeckId>,
     decks: &HashMap<DeckId, Deck>,
@@ -30,7 +39,14 @@ pub(crate) fn learnable_suspended_filter(
         return None;
     }
     included.sort_unstable();
-    let mut filter = format!("queue = -1 and did in ({})", comma_separated_ids(&included));
+    let suspended = CardQueue::Suspended as i8;
+    let mut filter = format!(
+        "queue = {suspended} and did in ({})
+         and not exists (
+             select 1 from notes where notes.id = cards.nid and notes.tags like '% leech %'
+         )",
+        comma_separated_ids(&included)
+    );
     let mut burying: Vec<_> = decks
         .keys()
         .copied()
@@ -44,12 +60,16 @@ pub(crate) fn learnable_suspended_filter(
                 join cards answered on answered.id = r.cid
                 join cards sibling on sibling.nid = answered.nid and sibling.id != answered.id
                 where r.id >= {} and r.id < {}
-                  and r.ease between 1 and 4 and (r.type != 3 or r.factor != 0)
+                  and r.ease between {again} and {easy}
+                  and (r.type != {filtered} or r.factor != {CRAMMING_EASE_FACTOR})
                   and (case when answered.odid = 0 then answered.did else answered.odid end) in ({})
-                  and sibling.queue = -1)",
-            timing.next_day_at.adding_secs(-86_400).as_millis().0,
+                  and sibling.queue = {suspended})",
+            timing.next_day_at.adding_secs(-SECS_PER_DAY).as_millis().0,
             timing.next_day_at.as_millis().0,
             comma_separated_ids(&burying),
+            again = RevlogRating::Again as i32,
+            easy = RevlogRating::Easy as i32,
+            filtered = RevlogReviewKind::Filtered as u8,
         ));
     }
     Some(filter)
@@ -96,7 +116,7 @@ impl SqliteStorage {
     pub(crate) fn for_each_new_card_by_field(
         &self,
         field: &str,
-        descending: bool,
+        priority: NewCardGatherPriority,
         group_order: SuspendedCardOrder,
         suspended_filter: Option<&str>,
         mut visit: impl FnMut(NewCard) -> Result<bool>,
@@ -110,7 +130,11 @@ impl SqliteStorage {
             SuspendedCardOrder::SuspendedBeforeNew => "suspended desc,",
             SuspendedCardOrder::NewBeforeSuspended => "suspended asc,",
         };
-        let direction = if descending { "desc" } else { "asc" };
+        let direction = match priority {
+            NewCardGatherPriority::NoteFieldDescending => "desc",
+            NewCardGatherPriority::NoteFieldAscending => "asc",
+            _ => invalid_input!("expected a note field gather priority"),
+        };
         let sql = include_str!("new_cards_by_field.sql")
             .replace("CANDIDATE_FILTER", &candidates)
             .replace("GROUP_ORDER", group_order)
