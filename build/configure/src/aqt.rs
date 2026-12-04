@@ -112,15 +112,9 @@ fn build_generated_sources(build: &mut Build) -> Result<()> {
             output: "qt/_aqt/rwkv_inference/WEIGHTS-NOTICE.md",
         },
     )?;
-    build.add_action(
-        "qt:aqt:rwkv_legacy",
-        CopyFile {
-            input: "qt/aqt/rwkv_inference/RWKV_trained_on_5000_10000.bin".into(),
-            output: "qt/_aqt/rwkv_inference/RWKV_trained_on_5000_10000.bin",
-        },
-    )?;
-    // Every model folder also gets a copy of the weights notice, so the
-    // notice sits beside every shipped weights file.
+    // AnkiQuest: the weight files and answer-time heads are not in the
+    // repository. The user supplies them. The wheel ships each model's
+    // metadata, with a copy of the weights notice in every model folder.
     for model in [
         "sm40v2", "sm36", "sm55", "sm56", "sm72", "sm72e20", "sm72e25", "sm92", "sm57", "sm98",
         "sm101", "sm99", "sm106", "sm113", "sm115", "sm118", "sm130th", "sm130io",
@@ -132,7 +126,7 @@ fn build_generated_sources(build: &mut Build) -> Result<()> {
                 output: &format!("qt/_aqt/rwkv_inference/{model}/WEIGHTS-NOTICE.md"),
             },
         )?;
-        for name in ["weights.f32.bin", "architecture.json", "manifest.json"] {
+        for name in ["architecture.json", "manifest.json"] {
             let output = format!("qt/_aqt/rwkv_inference/{model}/{name}");
             build.add_action(
                 format!("qt:aqt:rwkv_{model}_{name}"),
@@ -142,40 +136,6 @@ fn build_generated_sources(build: &mut Build) -> Result<()> {
                 },
             )?;
         }
-    }
-    // The optional answer-time head is read from the folder of the weights
-    // (the time heads for the family (SM117): every two-head model and the
-    // show-time instant-only big model (SM99), and the heads of the longer
-    // Small and Tiny Instant-Only models (SM113, SM115) and the show-time
-    // two-head cool-down for Small (SM118) from the SM119 run, the six-layer
-    // Tiny (SM130) heads from the SM138 run).
-    for model in [
-        "sm72e25", "sm92", "sm106", "sm99", "sm113", "sm115", "sm118", "sm130th", "sm130io",
-    ] {
-        for name in ["time_head.f32.bin", "time_head.json"] {
-            let output = format!("qt/_aqt/rwkv_inference/{model}/{name}");
-            build.add_action(
-                format!("qt:aqt:rwkv_{model}_{name}"),
-                CopyFile {
-                    input: format!("qt/aqt/rwkv_inference/{model}/{name}").into(),
-                    output: &output,
-                },
-            )?;
-        }
-    }
-    // The show-time big model (SM91s2)'s weights file has no folder: its
-    // head sits beside it as `<weights name>.time_head.f32.bin`.
-    for name in [
-        "RWKV_trained_on_5000_10000.time_head.f32.bin",
-        "RWKV_trained_on_5000_10000.time_head.json",
-    ] {
-        build.add_action(
-            format!("qt:aqt:rwkv_legacy_{name}"),
-            CopyFile {
-                input: format!("qt/aqt/rwkv_inference/{name}").into(),
-                output: &format!("qt/_aqt/rwkv_inference/{name}"),
-            },
-        )?;
     }
     Ok(())
 }

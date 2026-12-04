@@ -10,10 +10,9 @@ use anki_proto_gen::descriptors_path;
 use anyhow::Result;
 use prost_reflect::DescriptorPool;
 
-/// Where the RWKV model files go for the tests (not in the repository).
+/// Where the RWKV weight files go for the tests (not in the repository).
 const RWKV_MODEL_DIR: &str = "../qt/aqt/rwkv_inference";
-/// The model output vectors some RWKV tests compare against (not in the
-/// repository either).
+/// The model output vectors some RWKV tests compare against.
 const RWKV_VECTOR_DIR: &str = "src/rwkv/testdata";
 
 fn main() -> Result<()> {
