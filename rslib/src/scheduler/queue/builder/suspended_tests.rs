@@ -129,6 +129,11 @@ fn leech_suspension_survives_rebuilding_the_learnable_pool() -> Result<()> {
         assert!(queued.cards.iter().any(|entry| entry.card.id == card.id));
         col.add_tags_to_notes(&[manual.note_id], "leech")?;
         assert_eq!(col.get_next_card()?.unwrap().card.id, card.id);
+        assert_eq!(
+            col.rebuild_queued_cards_preserving_current_card(manual.id)?
+                .new_count,
+            1
+        );
         col.undo()?;
         assert_eq!(col.get_queued_cards(2, false, true)?.cards.len(), 2);
     }
