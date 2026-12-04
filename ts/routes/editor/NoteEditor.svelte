@@ -103,7 +103,6 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
     import type { HistoryEntry, NotetypeIdAndModTime, SessionOptions } from "./types";
 
     let loadController: AbortController | null = null;
-    let replacingFields: AbortSignal | undefined;
     let initialLoadArgs: Partial<LoadNoteArgs> | null = null;
     let contextMenu: ContextMenu;
     const [onContextMenu, contextMenuItems] = setupContextMenu();
@@ -1169,9 +1168,6 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
 
         saveSession();
         setFields(fieldNames, fieldValues);
-        if (replacingFields === signal) {
-            replacingFields = undefined;
-        }
         setIsImageOcclusion(
             notetype.config?.originalStockKind ===
                 StockNotetype_OriginalStockKind.IMAGE_OCCLUSION,
@@ -1245,28 +1241,15 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
             loadController.abort();
         }
         loadController = new AbortController();
-        const signal = loadController.signal;
-        const previousNote =
-            mode === "add" && args.notetypeId ? args.copyFromNote : undefined;
-        replacingFields = previousNote ? signal : undefined;
-        try {
-            await loadNoteInner(
-                initialLoadArgs
-                    ? ({
-                          ...initialLoadArgs,
-                          ...args,
-                      } as LoadNoteArgs)
-                    : (args as LoadNoteArgs),
-                signal,
-            );
-        } finally {
-            if (previousNote && replacingFields === signal) {
-                // A failed switch still has its original fields on screen.
-                note = previousNote;
-                notetypeChooser.select(note.notetypeId);
-                replacingFields = undefined;
-            }
-        }
+        await loadNoteInner(
+            initialLoadArgs
+                ? ({
+                      ...initialLoadArgs,
+                      ...args,
+                  } as LoadNoteArgs)
+                : (args as LoadNoteArgs),
+            loadController.signal,
+        );
     }
 
     async function reloadNote() {
@@ -1445,7 +1428,6 @@ components and functionality for general note editing.
 <div
     class="note-editor"
     role="presentation"
-    inert={Boolean(replacingFields)}
     bind:this={noteEditor}
     on:contextmenu={(event) => {
         if (!isLegacy) {

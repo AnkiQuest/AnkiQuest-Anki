@@ -356,40 +356,6 @@ test.describe("mode B: context behaviour (default)", () => {
 // ─── 4. Mode A: reopen context (deck-centric) ────────────────────────────────
 
 test.describe("mode A: reopen context (deck-centric)", () => {
-    for (const fail of [false, true]) {
-        test(`fields accept input again after a ${fail ? "failed" : "completed"} notetype switch`, async ({ editor: page }) => {
-            const started = page.waitForRequest(isRpc("getNotetype"));
-            let releaseLookup!: () => void;
-            const waiting = new Promise<void>((resolve) => (releaseLookup = resolve));
-            await page.route("**/_anki/getNotetype", async (route) => {
-                await waiting;
-                if (fail) {
-                    await route.abort();
-                } else {
-                    await route.continue();
-                }
-            }, { times: 1 });
-            await openChooserAndSelect(page, "notetype", "Cloze");
-            await started;
-            const field = editableField(page, 0);
-            try {
-                expect(
-                    await field.evaluate((element) => {
-                        element.focus();
-                        return element.matches(":focus");
-                    }),
-                ).toBe(false);
-            } finally {
-                releaseLookup();
-            }
-            const text = fail ? "old field still accepts input" : "{{c1::new field accepts input}}";
-            await field.click();
-            await field.pressSequentially(text);
-            await expect(field).toHaveText(text);
-            await expect(chooserButton(page, "notetype")).toHaveText(fail ? "Basic" : "Cloze");
-        });
-    }
-
     test("last notetype for the current deck is restored on reopen", async ({ editor: page }) => {
         // adding.rs Mode A (AddingDefaultsToCurrentDeck = true): deck = collection's
         // current deck, notetype = last notetype used with that deck (_deck_{did}_lastNotetype).
