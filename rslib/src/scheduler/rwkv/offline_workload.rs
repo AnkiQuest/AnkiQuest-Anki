@@ -178,6 +178,7 @@ impl Collection {
         &mut self,
         request: SimulateFsrsReviewRequest,
     ) -> Result<()> {
+        // Fail fast before history sync. register_workload rechecks under lock.
         require!(
             !WORKLOADS.lock().unwrap().busy(),
             "{}",
@@ -190,7 +191,7 @@ impl Collection {
             self.state.rwkv_offline = self.rwkv_offline_take_built();
         }
         let Some(mut runtime) = self.state.rwkv_offline.take() else {
-            invalid_input!("{}", self.tr.deck_config_rwkv_workload_wait());
+            invalid_input!("{}", self.tr.deck_config_rwkv_workload_not_ready());
         };
         let job = self
             .rwkv_offline_sync_history(&mut runtime)
@@ -996,9 +997,8 @@ mod tests {
         let busy = other.tr.deck_config_rwkv_workload_busy();
         assert!(error_detail(&before).contains(busy.as_ref()));
         assert!(error_detail(&after_send).contains(busy.as_ref()));
-        assert!(
-            error_detail(&after_exit).contains(other.tr.deck_config_rwkv_workload_wait().as_ref())
-        );
+        assert!(error_detail(&after_exit)
+            .contains(other.tr.deck_config_rwkv_workload_not_ready().as_ref()));
         Ok(())
     }
 
