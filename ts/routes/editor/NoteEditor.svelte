@@ -1246,7 +1246,8 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
         }
         loadController = new AbortController();
         const signal = loadController.signal;
-        const previousNote = mode === "add" && args.notetypeId ? args.copyFromNote : undefined;
+        const previousNote =
+            mode === "add" && args.notetypeId ? args.copyFromNote : undefined;
         replacingFields = previousNote ? signal : undefined;
         try {
             await loadNoteInner(
