@@ -1040,7 +1040,10 @@ mod tests {
     /// `_quantize_rows` / `_round_shift`) on synthetic states, written by
     /// `qt/tools/rwkv_compact_state_codec_vectors.py`.
     #[test]
-    #[cfg_attr(not(rwkv_codec_vectors), ignore = "needs locally supplied RWKV reference vectors")]
+    #[cfg_attr(
+        not(rwkv_compact_vectors),
+        ignore = "needs compact-state-codec.json.gz"
+    )]
     fn rwkv_state_precision_compact_codec_matches_the_scorer() {
         use std::io::Read;
         let mut text = Vec::new();
