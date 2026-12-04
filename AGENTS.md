@@ -14,12 +14,14 @@ All under [github.com/AnkiQuest](https://github.com/AnkiQuest). Every default br
 | AnkiQuest-Desktop | none | The Anki desktop add-on (Python). |
 | AnkiQuest-Android | ankidroid/Anki-Android | The Android app (Kotlin): AnkiDroid with AnkiQuest added, and AnkiQuest Lite for stock AnkiDroid users (coming). |
 | AnkiQuest-Anki | ankitects/anki | Anki's core for the Android app: upstream plus RWKV and FSRS-7. |
-| AnkiQuest-Android-Backend | ankidroid/Anki-Android-Backend | The app's Rust backend, built from AnkiQuest-Anki; published to Maven Central. |
-| AnkiQuest-GarmAnki | sypianski/garmanki | Garmin watch app and its Android companion. |
-| AnkiQuest-Android-MCP | ankimcp/ankidroid-mcp | MCP server on Android for AnkiDroid and AnkiQuest. |
-| AnkiQuest-AnkiConnectAndroid | KamWithK/AnkiconnectAndroid | AnkiConnect on Android for AnkiDroid and AnkiQuest. |
-| AnkiQuest-Dev | none | The development environment: dev shells, toolchain pins, shared workflows and label set, NixOS on WSL, NixOS and nix-darwin modules, Windows and dev container setup. |
-| AnkiQuest-Hosting | none | The NixOS configuration of the host that serves ankiquest.org (private); a submodule of float3/nixos. |
+| anki-core-i18n | ankitects/anki-core-i18n | Anki's core strings, AnkiQuest-Anki's `ftl/core-repo`: upstream plus JSchoreels' FSRS-7 and RWKV strings. |
+| anki-desktop-ftl | ankitects/anki-desktop-ftl | Anki's desktop strings, AnkiQuest-Anki's `ftl/qt-repo`. |
+| Anki-Android-Backend | ankidroid/Anki-Android-Backend | The app's Rust backend, built from AnkiQuest-Anki; published to Maven Central. |
+| garmanki | sypianski/garmanki | Garmin watch app and its Android companion. |
+| ankidroid-mcp | ankimcp/ankidroid-mcp | MCP server on Android for AnkiDroid and AnkiQuest. |
+| AnkiconnectAndroid | KamWithK/AnkiconnectAndroid | AnkiConnect on Android for AnkiDroid and AnkiQuest. |
+| Dev | none | The development environment: dev shells, toolchain pins, shared workflows and label set, NixOS on WSL, NixOS and nix-darwin modules, Windows and dev container setup. |
+| Hosting | none | The NixOS configuration of the host that serves ankiquest.org (private); a submodule of float3/nixos. |
 | AnkiQuest-Sync | none | Scheduled jobs: fork sync, watched sources, `AGENTS.md` distribution. |
 | AnkiQuest-Agents | none | The source of every `AGENTS.md`. |
 | AnkiQuest.github.io | none | The art gallery (coming). |
@@ -116,37 +118,45 @@ Write new code in Rust, or TypeScript for the web, when the platform allows it. 
 - Never link to an agent session (such as `claude.ai/code/session_…`) in commits, pull requests, issues or comments.
 - No emoji in commits, pull requests, issues or comments.
 - Never commit secrets, tokens or personal data. Secrets live on the servers, outside the repositories.
-- AnkiQuest-Agents is public, so every `repos/<repository>.md` is public, including the sections of private repositories such as AnkiQuest-Hosting. They say what the repository is and how to work in it, and never name private hosts, addresses, ports, user names, secret paths, cloud account or region details, or the internal network layout.
+- AnkiQuest-Agents is public, so every `repos/<repository>.md` is public, including the sections of private repositories such as AnkiQuest/Hosting. They say what the repository is and how to work in it, and never name private hosts, addresses, ports, user names, secret paths, cloud account or region details, or the internal network layout.
 
 ## Reviews
 
 - Review nitpicky and critical, and think every change through, security above all. Raise every nitpick, and request changes as many times as it takes to get it right.
+- Fix small things yourself. A nitpick or small change the reviewer can make (a name, a constant, a missing test case, wording, a type) is committed to the pull request branch by the reviewer, and the review lists each commit. Request changes only for what needs the author: a design question, a large change, or a fix the reviewer isn't sure of.
+- Unblock what you review. A reviewer also fixes merge conflicts (merge `master` into the branch; never rebase or force-push someone else's branch) and red CI on the pull request, test-first when the cause is a bug. Say in the review what was fixed and why.
+- Every commit is signed off by someone who didn't push it. The approving review covers the author's commits. When a reviewer pushes to the author's branch, the author reads the reviewer's commits and confirms them in a pull request comment, naming the last commit, before it merges; GitHub doesn't let the author approve their own pull request.
 - When your own work is under review, address every nitpick before merging.
 - Ask hill for advice on implementation details.
 
 ## Forks and wiring
 
 ```
+ankitects/anki-core-i18n        --pr-->  AnkiQuest/anki-core-i18n master
+ankitects/anki-desktop-ftl      --pr-->  AnkiQuest/anki-desktop-ftl master
+                                             | git submodules (ftl/)
 ankitects/anki                  --pr-->  AnkiQuest/AnkiQuest-Anki master
                                              | git submodule
-ankidroid/Anki-Android-Backend  --pr-->  AnkiQuest/AnkiQuest-Android-Backend master
+ankidroid/Anki-Android-Backend  --pr-->  AnkiQuest/Anki-Android-Backend master
                                              | Maven Central: org.ankiquest:ankiquest-backend-android
 ankidroid/Anki-Android          --pr-->  AnkiQuest/AnkiQuest-Android master  --HTTPS-->  AnkiQuest-Server
                                              | content provider, through org.ankiquest:api
-sypianski/garmanki              --pr-->  AnkiQuest/AnkiQuest-GarmAnki master
-ankimcp/ankidroid-mcp           --pr-->  AnkiQuest/AnkiQuest-Android-MCP master
-KamWithK/AnkiconnectAndroid     --pr-->  AnkiQuest/AnkiQuest-AnkiConnectAndroid master
+sypianski/garmanki              --pr-->  AnkiQuest/garmanki master
+ankimcp/ankidroid-mcp           --pr-->  AnkiQuest/ankidroid-mcp master
+KamWithK/AnkiconnectAndroid     --pr-->  AnkiQuest/AnkiconnectAndroid master
 ```
 
 The full, generated map of every repository, upstream, package, submodule and shared workflow, with pinned versions and what is out of date, is <https://ankiquest.github.io/wiring.mmd> (Mermaid source) and <https://ankiquest.github.io/wiring.html> (rendered); read it when a change crosses repositories.
 
 - **Every fork** has one branch of ours, `master`: upstream's default branch plus our changes, consolidated. Upstream comes in through the sync job's pull request, merged as a merge commit; never squash or rebase it. Resolve its conflicts on its `sync/<owner>/<repo>` branch. Work from `master` and open pull requests against it.
-- **Core forks** (AnkiQuest-Anki, AnkiQuest-Android-Backend): AnkiQuest-Anki `master` is ankitects/anki `main` plus the RWKV engine and FSRS-7 carried from JSchoreels' and kuma3's forks. AnkiQuest-Android-Backend `master` is upstream plus kuma3's backend wiring, with its `anki` submodule on a commit of AnkiQuest-Anki `master`; it publishes `org.ankiquest:ankiquest-backend-android`, `ankiquest-backend-core` and `ankiquest-android-backend-testing` to Maven Central on a `*-ankiquest.*` tag.
-- **Third-party app forks** (AnkiQuest-GarmAnki, AnkiQuest-Android-MCP, AnkiQuest-AnkiConnectAndroid): `master` is our version, with CI, Nix and the AnkiQuest API library `org.ankiquest:api` (coming). The branches `ankidroid-provider-check` and `ankiquest-support` stay ready to propose upstream: upstream's style and languages, no AnkiQuest-only changes. Keep upstream's languages for upstream's code in every fork.
-- **Sync job** (AnkiQuest-Sync, daily and on demand): merges upstream's default branch into branch `sync/<owner>/<repo>` on each fork and opens or updates one pull request from it, `chore(sync): merge upstream <owner>/<repo> at <commit>`. A conflicting merge is committed with its conflict markers and the pull request lists the files: resolve them on that branch; the next run adds to it. The job regenerates `AGENTS.md` and `CLAUDE.md` in that merge, so a change to upstream's own `AGENTS.md` or `CLAUDE.md` arrives in the sync pull request. The other sources a fork carries are listed in `watched.json`, each with a mode: JSchoreels/anki and kuma3's core and backend are merged like an upstream, on `sync/<owner>/<repo>-<ref>`; JSchoreels/fsrs-rs is a pin the `watch` job moves in a pull request; open-spaced-repetition/fsrs-rs, kuma3's app and new upstream backend versions are ported by hand, from an issue the `watch` job opens. The `mirror` job keeps the branches listed in `mirrors.json` on their source's commit, without pull requests: AnkiQuest-Android's `upstream-main` is ankidroid/Anki-Android `main`, the base of the `upstream/*` branches. It never force-pushes and never writes a default branch; never commit to a mirror. The `agents` job pushes the `AGENTS.md` updates, and the `art` job the AnkiQuest-Art pins.
+- **Core forks** (AnkiQuest-Anki, AnkiQuest/Anki-Android-Backend): AnkiQuest-Anki `master` is ankitects/anki `main` plus the RWKV engine and FSRS-7 carried from JSchoreels' and kuma3's forks. AnkiQuest/Anki-Android-Backend `master` is upstream plus kuma3's backend wiring, with its `anki` submodule on a commit of AnkiQuest-Anki `master`; it publishes `org.ankiquest:ankiquest-backend-android`, `ankiquest-backend-core` and `ankiquest-android-backend-testing` to Maven Central on a `*-ankiquest.*` tag.
+- **Third-party app forks** (AnkiQuest/garmanki, AnkiQuest/ankidroid-mcp, AnkiQuest/AnkiconnectAndroid): `master` is our version, with CI, Nix and the AnkiQuest API library `org.ankiquest:api` (coming). The branches `ankidroid-provider-check` and `ankiquest-support` stay ready to propose upstream: upstream's style and languages, no AnkiQuest-only changes. Keep upstream's languages for upstream's code in every fork.
+- **Sync job** (AnkiQuest-Sync, daily and on demand): merges upstream's default branch into branch `sync/<owner>/<repo>` on each fork and opens or updates one pull request from it, `chore(sync): merge upstream <owner>/<repo> at <commit>`. A conflicting merge is committed with its conflict markers and the pull request lists the files: resolve them on that branch; the next run adds to it. The job regenerates `AGENTS.md` and `CLAUDE.md` in that merge, so a change to upstream's own `AGENTS.md` or `CLAUDE.md` arrives in the sync pull request. The other sources a fork carries are listed in `watched.json`, each with a mode: JSchoreels/anki and kuma3's core and backend are merged like an upstream, on `sync/<owner>/<repo>-<ref>`; open-spaced-repetition/fsrs-rs is a pin the `watch` job moves in a pull request (JSchoreels' FSRS-7 work is merged there); new upstream backend versions reach us as a pull request the `watch` job opens. The `mirror` job keeps the branches listed in `mirrors.json` on their source's commit, without pull requests: AnkiQuest-Android's `upstream-main` is ankidroid/Anki-Android `main`, the base of the `upstream/*` branches. It never force-pushes and never writes a default branch; never commit to a mirror. The `agents` job pushes the `AGENTS.md` updates, and the `art` job the AnkiQuest-Art pins.
+- **Sources arrive as pull requests, never issues.** Every source a fork carries (upstream, JSchoreels' anki, kuma3's core and backend, open-spaced-repetition/fsrs-rs, new upstream backend versions) reaches us as a pull request the sync job opens, not as an issue to port by hand. The goal is one tree that carries the newest commits of every source's default branch. When the job can't produce a working change, it still opens the pull request, as a draft that lists the conflicts or the failing build; whoever picks it up finishes it on that branch. A source whose history can't be published as it is gets merged once with rewritten history, and its pull requests continue from there. Never open an issue for a source change; turn an existing one into a pull request.
+- **Follow the sources' code and history.** What we carry from a source stays as close to that source as we can keep it: JSchoreels' anki and kuma3's core in AnkiQuest-Anki, kuma3's backend in AnkiQuest/Anki-Android-Backend, so its later changes port with few conflicts. Merge the source's history; don't port it by hand or replay it with new commit IDs. Resolve conflicts toward the source's code, and keep our own differences as separate small commits on top. Files we must not ship, such as trained model weights, may stay in history: a follow-up commit deletes them from the tree, and a later conflict on them is resolved by keeping them deleted.
 - **Upstream guidance.** A fork's `AGENTS.md` ends with an "Upstream guidance" section: upstream's own `CLAUDE.md` and `AGENTS.md`, verbatim, at the upstream commit `master` last merged. Its rules apply to upstream's code where the rules above don't override them. `CLAUDE.md` is `@AGENTS.md` everywhere. Never edit the section by hand; the sync job refreshes it.
-- **Shared Nix and CI.** Every repository has a `flake.nix` whose dev shell, pinned toolchain and formatter come from AnkiQuest-Dev, taken as an input; never pin a toolchain in a repository's own flake. Workflows used by more than one repository are reusable workflows in AnkiQuest-Dev (`.github/workflows/`), called with `uses: AnkiQuest/AnkiQuest-Dev/.github/workflows/<name>.yml@master`.
-- **README banner and social preview.** Every repository with a README banner or social preview draws both with AnkiQuest-Dev's `ankiquest-banner` (`tools/banner`) and checks them with its reusable `banner.yml`, the same way: the same sizes, background, Roboto, flags and pixel check. A repository keeps only its inputs, in `docs/graphics/banner.toml`: the text, its screens and the command that records them, and the companion pose, read from its master in the pinned AnkiQuest-Art release, which `banner.yml` stages at `art/`. Never commit a banner drawn another way.
+- **Shared Nix and CI.** Every repository has a `flake.nix` whose dev shell, pinned toolchain and formatter come from AnkiQuest/Dev, taken as an input; never pin a toolchain in a repository's own flake. Workflows used by more than one repository are reusable workflows in AnkiQuest/Dev (`.github/workflows/`), called with `uses: AnkiQuest/Dev/.github/workflows/<name>.yml@master`.
+- **README banner and social preview.** Every repository with a README banner or social preview draws both with AnkiQuest/Dev's `ankiquest-banner` (`tools/banner`) and checks them with its reusable `banner.yml`, the same way: the same sizes, background, Roboto, flags and pixel check. A repository keeps only its inputs, in `docs/graphics/banner.toml`: the text, its screens and the command that records them, and the companion pose, read from its master in the pinned AnkiQuest-Art release, which `banner.yml` stages at `art/`. Never commit a banner drawn another way.
 
 ## Licence
 
@@ -213,12 +223,12 @@ Mannered prose substitutes metaphor and flourish for direct statement. Instead o
 
 ## This repository
 
-AnkiQuest-Anki is a fork of [ankitects/anki](https://github.com/ankitects/anki): Anki's core, built into the Android app through AnkiQuest-Android-Backend.
+AnkiQuest-Anki is a fork of [ankitects/anki](https://github.com/ankitects/anki): Anki's core, built into the Android app through AnkiQuest/Anki-Android-Backend.
 
 - **Branches.** `master` is ankitects/anki `main` plus our carried commits: the RWKV engine and scheduler, FSRS-7 with JSchoreels' fsrs-rs fork, their protobuf messages and strings. Work from `master` and open pull requests against it. Our protobuf fields take numbers after upstream's; when upstream takes a number we use, renumber ours in the upstream merge.
 - **Upstream's instructions.** Upstream's `CLAUDE.md` is kept in the "Upstream guidance" section at the end of this file; its rules still apply to code in this project (`just` recipes, `just check` before finishing). Upstream's own `AGENTS.md` is a link to it; ours replaces that link on `master`.
-- **Upstream merges** come from the sync job's pull request; merge with a merge commit, never rebase. The queue builder, the scheduler, search and `Cargo.toml` conflict most often. After merging, move the backend's submodule when the backend needs it (see AnkiQuest-Android-Backend).
-- **Watched sources.** JSchoreels/anki, JSchoreels/fsrs-rs, open-spaced-repetition/fsrs-rs and Pedrubik2000/kuma3-anki-core are ported by hand. AnkiQuest-Sync opens an issue here when they move; after porting or skipping, set `reviewed` in AnkiQuest-Sync's `watched.json`.
+- **Upstream merges** come from the sync job's pull request; merge with a merge commit, never rebase. The queue builder, the scheduler, search and `Cargo.toml` conflict most often. After merging, move the backend's submodule when the backend needs it (see AnkiQuest/Anki-Android-Backend).
+- **Watched sources.** JSchoreels/anki, Pedrubik2000/kuma3-anki-core and open-spaced-repetition/fsrs-rs (the `Cargo.toml` pin) reach this repository as pull requests from AnkiQuest-Sync when they move, never as issues. Finish a draft one on its branch, resolving conflicts toward the source's code (see "Follow the sources' code and history"); after merging or closing it, set `reviewed` in AnkiQuest-Sync's `watched.json`. Trained model files stay out of the tree.
 - **RWKV models** are user-supplied files with no public licence. Never commit weights. Tests that need a model file run only when one is placed locally; CI runs without them.
 - **Checks to run** before pushing, for what you changed: `cargo fmt --check`, `cargo clippy -p anki --lib --tests -- -D warnings`, `cargo test -p anki --lib`; `just check` for changes outside rslib. Android targets are checked only by the backend's build.
 
