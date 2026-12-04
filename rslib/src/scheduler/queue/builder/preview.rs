@@ -307,20 +307,35 @@ fn example_collection(source: Source, field: &str) -> Result<Collection> {
     }
     let timing = col.timing_today()?;
     let mut scores = HashMap::new();
-    let new_count = if source == Source::Numbered { 120 } else { 3 };
-    for index in 0..new_count + 6 {
+    // The numbered deck spans multiple daily limits. The steps example stays short.
+    const NUMBERED_NEW_CARDS: usize = 120;
+    const STEPS_NEW_CARDS: usize = 3;
+    const OTHER_CARD_LABELS: [&str; 6] = ["R01", "R02", "S01", "L01", "L02", "R03"];
+    // Coprime to both example deck sizes so every field value appears once.
+    const FIELD_SHUFFLE_STRIDE: usize = 17;
+    // Stable example IDs make daily randomized orders repeatable.
+    const FIRST_CARD_ID: i64 = 1_700_000_000_000;
+    let new_count = if source == Source::Numbered {
+        NUMBERED_NEW_CARDS
+    } else {
+        STEPS_NEW_CARDS
+    };
+    let total_cards = new_count + OTHER_CARD_LABELS.len();
+    for index in 0..total_cards {
         let label = if index < new_count {
             format!("N{:03}", index + 1)
         } else {
-            ["R01", "R02", "S01", "L01", "L02", "R03"][index - new_count].to_string()
+            OTHER_CARD_LABELS[index - new_count].to_string()
         };
         let mut note = nt.new_note();
         note.set_field(0, label)?;
         if let Some(i) = nt.get_field_ord(field).filter(|i| *i > 0) {
-            note.set_field(i, ((index * 17) % (new_count + 6) + 1).to_string())?;
+            note.set_field(
+                i,
+                ((index * FIELD_SHUFFLE_STRIDE) % total_cards + 1).to_string(),
+            )?;
         }
-        // Stable example IDs also keep the daily randomized orders repeatable.
-        let id = CardId(1_700_000_000_000 + index as i64);
+        let id = CardId(FIRST_CARD_ID + index as i64);
         note.id = NoteId(id.0);
         note.prepare_for_update(&nt, true)?;
         col.storage.add_note_if_unique(&note)?;
