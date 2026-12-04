@@ -359,7 +359,7 @@ test.describe("mode A: reopen context (deck-centric)", () => {
     for (const fail of [false, true]) {
         test(`fields accept input again after a ${fail ? "failed" : "completed"} notetype switch`, async ({ editor: page }) => {
             const started = page.waitForRequest(isRpc("getNotetype"));
-            let releaseLookup: () => void;
+            let releaseLookup!: () => void;
             const waiting = new Promise<void>((resolve) => (releaseLookup = resolve));
             await page.route("**/_anki/getNotetype", async (route) => {
                 await waiting;
