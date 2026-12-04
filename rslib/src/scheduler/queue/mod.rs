@@ -49,7 +49,8 @@ pub(crate) struct CardQueues {
     current_learning_cutoff: TimestampSecs,
     shown_top_card: Option<CardId>,
     non_news_sorted_by_retrievability: bool,
-    new_cards_gathered_by_field: bool,
+    /// Note fields set the order, or the leech tag controls eligibility.
+    new_cards_depend_on_notes: bool,
     deferred_rwkv_reviews: HashMap<CardId, DeferredRwkvReview>,
     /// Reviews the selected deck's daily limit still allowed when the queue
     /// was built, beyond the queued cards. Only set for RWKV-Instant queues
@@ -461,7 +462,7 @@ impl Collection {
                 .state
                 .card_queues
                 .as_ref()
-                .is_some_and(|queues| queues.new_cards_gathered_by_field);
+                .is_some_and(|queues| queues.new_cards_depend_on_notes);
         }
         if op.op != Op::AnswerCard && op.requires_study_queue_rebuild() {
             self.clear_study_queues();

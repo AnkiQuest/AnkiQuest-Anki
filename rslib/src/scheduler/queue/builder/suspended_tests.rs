@@ -3,6 +3,7 @@
 
 use super::*;
 use crate::card::CardType;
+use crate::deckconfig::LeechAction;
 use crate::scheduler::queue::QueueEntryKind;
 use crate::scheduler::states::CardState;
 use crate::scheduler::states::NormalState;
@@ -68,6 +69,69 @@ fn suspended_card_uses_one_new_slot_and_undo_restores_its_schedule() -> Result<(
         (CardQueue::Suspended, 17, card.due, 8)
     );
     assert_eq!(col.get_next_card()?.unwrap().card.id, card.id);
+    Ok(())
+}
+
+#[test]
+fn leech_suspension_survives_rebuilding_the_learnable_pool() -> Result<()> {
+    for priority in [
+        NewCardGatherPriority::Deck,
+        NewCardGatherPriority::NoteFieldAscending,
+    ] {
+        let mut col = Collection::new();
+        col.register_tag(&mut crate::tags::Tag::new("LeEcH".into(), Usn(0)))?;
+        col.update_default_deck_config(|config| {
+            config.include_suspended_cards_in_learnable_pool = true;
+            config.leech_action = LeechAction::Suspend as i32;
+            config.leech_threshold = 8;
+            config.new_card_gather_priority = priority as i32;
+        });
+        let mut card = CardAdder::new().add(&mut col).pop().unwrap();
+        card.queue = CardQueue::Review;
+        card.ctype = CardType::Review;
+        card.interval = 10;
+        card.lapses = 7;
+        card.due = col.timing_today()?.days_elapsed as i32;
+        col.storage.update_card(&card)?;
+
+        assert_eq!(col.answer_again().card_id, card.id);
+        assert_eq!(
+            col.storage.get_card(card.id)?.unwrap().queue,
+            CardQueue::Suspended
+        );
+        assert!(col
+            .storage
+            .get_note(card.note_id)?
+            .unwrap()
+            .tags
+            .iter()
+            .any(|tag| tag == "LeEcH"));
+        col.clear_study_queues();
+        assert_eq!(col.current_deck_tree()?.unwrap().new_count, 0);
+        assert!(!col.congrats_info()?.new_remaining);
+        assert!(col.get_next_card()?.is_none());
+
+        // A related tag and a manual suspension still leave a card eligible.
+        let mut manual = CardAdder::new().add(&mut col).pop().unwrap();
+        manual.queue = CardQueue::Suspended;
+        col.storage.update_card(&manual)?;
+        col.add_tags_to_notes(&[manual.note_id], "leech::practice")?;
+        col.clear_study_queues();
+        assert_eq!(col.current_deck_tree()?.unwrap().new_count, 1);
+        assert!(col.congrats_info()?.new_remaining);
+        assert_eq!(col.get_next_card()?.unwrap().card.id, manual.id);
+        let changed = col
+            .remove_tags_from_notes(&[card.note_id], "leech")?
+            .changes;
+        assert!(changed.requires_study_queue_rebuild());
+        assert_eq!(col.current_deck_tree()?.unwrap().new_count, 2);
+        let queued = col.get_queued_cards(2, false, true)?;
+        assert!(queued.cards.iter().any(|entry| entry.card.id == card.id));
+        col.add_tags_to_notes(&[manual.note_id], "leech")?;
+        assert_eq!(col.get_next_card()?.unwrap().card.id, card.id);
+        col.undo()?;
+        assert_eq!(col.get_queued_cards(2, false, true)?.cards.len(), 2);
+    }
     Ok(())
 }
 
