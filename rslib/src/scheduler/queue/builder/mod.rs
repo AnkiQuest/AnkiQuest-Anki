@@ -43,6 +43,8 @@ use crate::decks::limits::LimitTreeMap;
 use crate::prelude::*;
 use crate::scheduler::states::load_balancer::LoadBalancer;
 use crate::scheduler::timing::SchedTimingToday;
+use crate::storage::card::learnable::learnable_suspended_filter;
+use crate::storage::SqliteStorage;
 
 /// Temporary holder for review cards that will be built into a queue.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -181,6 +183,7 @@ pub(super) struct QueueSortOptions {
 #[derive(Debug)]
 pub(super) struct QueueBuilder {
     pub(super) new: Vec<NewCard>,
+    gathers_suspended_cards: bool,
     pub(super) review: Vec<DueCard>,
     pub(super) learning: Vec<DueCard>,
     pub(super) day_learning: Vec<DueCard>,
@@ -334,6 +337,7 @@ impl QueueBuilder {
 
         Ok(QueueBuilder {
             new: Vec::new(),
+            gathers_suspended_cards: false,
             review: Vec::new(),
             learning: Vec::new(),
             day_learning: Vec::new(),
@@ -365,7 +369,7 @@ impl QueueBuilder {
         })
     }
 
-    fn pin_current_card(&mut self, card: &Card) -> Result<()> {
+    fn pin_current_card(&mut self, storage: &SqliteStorage, card: &Card) -> Result<()> {
         require!(
             self.pinned_card_id.is_none(),
             "a queue can only preserve one current card"
@@ -373,18 +377,23 @@ impl QueueBuilder {
 
         let current_deck_id = card.deck_id;
         let original_deck_id = card.original_deck_id;
-        let mut gather_queue = card.queue;
-        if card.queue == CardQueue::Suspended
-            && self
-                .context
-                .deck_map
-                .get(&current_deck_id)
-                .and_then(Deck::config_id)
-                .and_then(|id| self.context.config_map.get(&id))
-                .is_some_and(|c| c.inner.include_suspended_cards_in_learnable_pool)
-        {
-            gather_queue = CardQueue::New;
-        }
+        let gather_queue = if card.queue == CardQueue::Suspended {
+            let filter = learnable_suspended_filter(
+                std::iter::once(current_deck_id),
+                &self.context.deck_map,
+                &self.context.config_map,
+                self.context.timing,
+            )
+            .or_invalid("current card is not eligible for the review queue")?;
+            // Editing a note can make the displayed card ineligible without
+            // changing the card's own modification time.
+            if !storage.have_learnable_suspended_cards(&format!("id = {} and {filter}", card.id))? {
+                return Ok(());
+            }
+            CardQueue::New
+        } else {
+            card.queue
+        };
         match gather_queue {
             CardQueue::New => {
                 let card = NewCard {
@@ -638,11 +647,12 @@ impl QueueBuilder {
             current_learning_cutoff: now,
             shown_top_card: None,
             non_news_sorted_by_retrievability: shared_r_sort,
-            new_cards_gathered_by_field: matches!(
-                self.context.sort_options.new_gather_priority,
-                NewCardGatherPriority::NoteFieldAscending
-                    | NewCardGatherPriority::NoteFieldDescending
-            ),
+            new_cards_depend_on_notes: self.gathers_suspended_cards
+                || matches!(
+                    self.context.sort_options.new_gather_priority,
+                    NewCardGatherPriority::NoteFieldAscending
+                        | NewCardGatherPriority::NoteFieldDescending
+                ),
             deferred_rwkv_reviews: self.deferred_rwkv_reviews,
             rwkv_review_headroom,
             next_review_step_due: None,
@@ -824,7 +834,7 @@ impl Collection {
         });
 
         if let Some(card) = current_card {
-            queues.pin_current_card(card)?;
+            queues.pin_current_card(&self.storage, card)?;
         }
         let prepared = std::time::Instant::now();
         queues.gather_cards(self)?;
@@ -833,10 +843,11 @@ impl Collection {
         let next_review_step_due = self
             .storage
             .next_review_step_in_active_decks(queues.context.timing.now)?;
+        let pinned = queues.pinned_card_id;
         let mut queues = queues.build(self.learn_ahead_secs() as i64);
         queues.next_review_step_due = next_review_step_due;
-        if let Some(card) = current_card {
-            queues.preserve_current_card(card.id)?;
+        if let Some(card_id) = pinned {
+            queues.preserve_current_card(card_id)?;
         }
 
         tracing::debug!(

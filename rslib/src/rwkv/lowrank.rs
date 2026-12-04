@@ -1549,7 +1549,10 @@ mod tests {
     }
 
     #[test]
-    #[cfg_attr(not(rwkv_codec_vectors), ignore = "needs locally supplied RWKV reference vectors")]
+    #[cfg_attr(
+        not(rwkv_lowrank_vectors),
+        ignore = "needs the int8 and int6 low-rank vectors"
+    )]
     fn rwkv_state_lowrank_solve_matches_the_reference_vectors() {
         let mut solves = 0;
         for case in cases() {
@@ -1813,7 +1816,10 @@ mod tests {
     /// boundary, so most writes are identical and the rest stay within a
     /// few code steps.
     #[test]
-    #[cfg_attr(not(rwkv_codec_vectors), ignore = "needs locally supplied RWKV reference vectors")]
+    #[cfg_attr(
+        not(rwkv_lowrank_vectors),
+        ignore = "needs the int8 and int6 low-rank vectors"
+    )]
     fn rwkv_state_lowrank_codec_matches_the_scorer() {
         for case in cases() {
             let schedule = RankSchedule::parse(&case.spec).unwrap();
@@ -1885,7 +1891,10 @@ mod tests {
     /// follows the scorer's chain: the recurrence contracts, so a flipped
     /// code does not grow.
     #[test]
-    #[cfg_attr(not(rwkv_codec_vectors), ignore = "needs locally supplied RWKV reference vectors")]
+    #[cfg_attr(
+        not(rwkv_lowrank_vectors),
+        ignore = "needs the int8 and int6 low-rank vectors"
+    )]
     fn rwkv_state_lowrank_chain_follows_the_scorer() {
         for case in cases() {
             let (k, heads) = (case.k, case.heads);
@@ -2229,7 +2238,10 @@ mod tests {
     /// the same float16 scale, the same codes, the same decoded values, and
     /// the stored bytes are the training repository's bit packing of them.
     #[test]
-    #[cfg_attr(not(rwkv_codec_vectors), ignore = "needs locally supplied RWKV reference vectors")]
+    #[cfg_attr(
+        not(rwkv_int6_vectors),
+        ignore = "needs lowrank-state-codec-int6.json.gz"
+    )]
     fn rwkv_state_lowrank_int6_rounding_matches_the_scorer() {
         let mut data = Vec::new();
         flate2::read::GzDecoder::new(

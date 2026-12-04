@@ -80,13 +80,21 @@ enum RwkvDueLookup<'a> {
     FilteredBuild,
 }
 
+/// Which schedule `is:due` uses for review cards in an RWKV-Instant preset.
+#[derive(Debug, Default, PartialEq, Eq, Clone, Copy)]
+enum DueSchedule {
+    #[default]
+    DueDate,
+    RwkvInstant,
+}
+
 /// How a search handles its RWKV-dependent due states.
 #[derive(Debug, Default)]
 struct RwkvDuePlan {
     /// Build the RWKV due table.
     table: bool,
     /// `is:due` follows RWKV-Instant rows for cards whose preset uses it.
-    instant_due: bool,
+    schedule: DueSchedule,
     snapshot: Option<RwkvDueScoreSnapshot>,
 }
 
@@ -242,7 +250,7 @@ impl Collection {
         let rwkv_due = rwkv_due_plan.table;
         if let Some(node) = metric_candidates {
             if let Err(err) =
-                self.setup_exact_retrievability_table(stats_search, node, rwkv_due_plan.instant_due)
+                self.setup_exact_retrievability_table(stats_search, node, rwkv_due_plan.schedule)
             {
                 let _ = self.clear_exact_retrievability_table();
                 return Err(err);
@@ -280,7 +288,7 @@ impl Collection {
         &mut self,
         stats_search: Option<&str>,
         candidates: &Node,
-        widen_due: bool,
+        schedule: DueSchedule,
     ) -> Result<()> {
         let start = Instant::now();
         self.storage.db.execute_batch(&format!(
@@ -290,7 +298,7 @@ impl Collection {
         ))?;
         let load_start = Instant::now();
         let (sql, args) = SqlWriter::new(self, ReturnItemType::Cards).build_query(
-            &metric_candidates(candidates, false, widen_due),
+            &metric_candidates(candidates, false, schedule),
             RequiredTable::Cards,
         )?;
         let cards = self.storage.cards_in_query(&sql, &args)?;
@@ -430,10 +438,14 @@ impl Collection {
                 );
             }
         }
-        let instant_due = states.due && instant_scores;
+        let schedule = if states.due && instant_scores {
+            DueSchedule::RwkvInstant
+        } else {
+            DueSchedule::DueDate
+        };
         Ok(RwkvDuePlan {
-            table: states.rwkv() || instant_due,
-            instant_due,
+            table: states.rwkv() || schedule == DueSchedule::RwkvInstant,
+            schedule,
             snapshot,
         })
     }
@@ -556,13 +568,13 @@ impl Collection {
         let use_exact_fsrs_metrics =
             has_exact_fsrs_metrics_property(&top_node) || exact_fsrs_sort(item_type, &mode);
         let rwkv_due_plan = self.rwkv_due_plan(&[&top_node], RwkvDueLookup::ExactSearch)?;
-        let instant_due = rwkv_due_plan.instant_due;
+        let schedule = rwkv_due_plan.schedule;
         self.with_search_auxiliary_tables(
             use_exact_fsrs_metrics.then_some(&top_node),
             rwkv_due_plan,
             None,
             |col| {
-                let writer = SqlWriter::new(col, item_type).with_rwkv_instant_due(instant_due);
+                let writer = SqlWriter::new(col, item_type).with_due_schedule(schedule);
                 let (mut sql, args) = writer.build_query(&top_node, mode.required_table())?;
                 col.add_order(&mut sql, item_type, mode)?;
 
@@ -625,9 +637,9 @@ impl Collection {
         };
         let rwkv_due_plan = self.rwkv_due_plan(&[&top_node], lookup)?;
         let use_rwkv_due = rwkv_due_plan.table;
-        let instant_due = rwkv_due_plan.instant_due;
+        let schedule = rwkv_due_plan.schedule;
         if use_exact_fsrs_metrics {
-            self.setup_exact_retrievability_table(stats_search, &top_node, instant_due)?;
+            self.setup_exact_retrievability_table(stats_search, &top_node, schedule)?;
         }
         if use_rwkv_due {
             if let Err(err) = self.setup_rwkv_due_table(rwkv_due_plan.snapshot) {
@@ -639,8 +651,7 @@ impl Collection {
         }
 
         let result = (|| {
-            let writer =
-                SqlWriter::new(self, ReturnItemType::Cards).with_rwkv_instant_due(instant_due);
+            let writer = SqlWriter::new(self, ReturnItemType::Cards).with_due_schedule(schedule);
             let (mut sql, args) = writer.build_query(&top_node, mode.required_table())?;
             self.add_order(&mut sql, ReturnItemType::Cards, mode)?;
 
@@ -687,11 +698,11 @@ impl Collection {
     ) -> Result<Vec<CardId>> {
         let top_node = search.try_into_search()?;
         let rwkv_due_plan = self.rwkv_due_plan(&[&top_node], RwkvDueLookup::FilteredBuild)?;
-        let instant_due = rwkv_due_plan.instant_due;
+        let schedule = rwkv_due_plan.schedule;
         self.with_search_auxiliary_tables(None, rwkv_due_plan, None, |col| {
             let mut writer = SqlWriter::new(col, ReturnItemType::Cards)
                 .with_card_id_filter_table("fsrs_preset_search_cids")
-                .with_rwkv_instant_due(instant_due);
+                .with_due_schedule(schedule);
             if use_first_grade_table {
                 writer = writer.with_first_grade_table("fsrs_preset_first_grades");
             }
@@ -713,11 +724,11 @@ impl Collection {
         use_first_grade_table: bool,
     ) -> Result<Vec<(CardId, usize)>> {
         let rwkv_due_plan = self.rwkv_due_plan(nodes, RwkvDueLookup::FilteredBuild)?;
-        let instant_due = rwkv_due_plan.instant_due;
+        let schedule = rwkv_due_plan.schedule;
         self.with_search_auxiliary_tables(None, rwkv_due_plan, None, |col| {
             let mut writer = SqlWriter::new(col, ReturnItemType::Cards)
                 .with_card_id_filter_table("fsrs_preset_search_cids")
-                .with_rwkv_instant_due(instant_due);
+                .with_due_schedule(schedule);
             if use_first_grade_table {
                 writer = writer.with_first_grade_table("fsrs_preset_first_grades");
             }
@@ -786,11 +797,11 @@ impl Collection {
         let top_node = search.try_into_search()?;
         let rwkv_due_plan = self.rwkv_due_plan(&[&top_node], RwkvDueLookup::FilteredBuild)?;
         let use_rwkv_due = rwkv_due_plan.table;
-        let instant_due = rwkv_due_plan.instant_due;
+        let schedule = rwkv_due_plan.schedule;
         if use_rwkv_due {
             self.setup_rwkv_due_table(rwkv_due_plan.snapshot)?;
         }
-        let writer = SqlWriter::new(self, ReturnItemType::Notes).with_rwkv_instant_due(instant_due);
+        let writer = SqlWriter::new(self, ReturnItemType::Notes).with_due_schedule(schedule);
         let mode = SortMode::NoOrder;
 
         let (sql, args) = match writer.build_query(&top_node, mode.required_table()) {
@@ -862,20 +873,21 @@ fn exact_fsrs_sort(item_type: ReturnItemType, mode: &SortMode) -> bool {
 
 /// A search that matches at least the cards `node` matches. Each R property
 /// and RWKV due state becomes true, or false under an odd number of NOTs.
-/// `is:due` is widened too when it follows RWKV-Instant (`widen_due`).
-fn metric_candidates(node: &Node, negated: bool, widen_due: bool) -> Node {
+/// `is:due` is widened too when it follows RWKV-Instant.
+fn metric_candidates(node: &Node, negated: bool, schedule: DueSchedule) -> Node {
     match node {
-        Node::Not(inner) => Node::Not(Box::new(metric_candidates(inner, !negated, widen_due))),
+        Node::Not(inner) => Node::Not(Box::new(metric_candidates(inner, !negated, schedule))),
         Node::Group(nodes) => Node::Group(
             nodes
                 .iter()
-                .map(|node| metric_candidates(node, negated, widen_due))
+                .map(|node| metric_candidates(node, negated, schedule))
                 .collect(),
         ),
         Node::Search(_)
             if has_exact_fsrs_metrics_property(node)
                 || rwkv_due_states(node, RwkvDueStates::default()).rwkv()
-                || (widen_due && rwkv_due_states(node, RwkvDueStates::default()).due) =>
+                || (schedule == DueSchedule::RwkvInstant
+                    && rwkv_due_states(node, RwkvDueStates::default()).due) =>
         {
             let all = Node::Search(SearchNode::WholeCollection);
             if negated {

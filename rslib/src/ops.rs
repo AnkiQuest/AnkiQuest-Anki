@@ -112,7 +112,8 @@ pub struct StateChanges {
     pub notetype: bool,
     pub config: bool,
     pub deck_config: bool,
-    /// A note edit changed the ordering inputs of the current study queue.
+    /// A note edit can change the order or eligibility of cards in the current
+    /// study queue.
     pub study_queue_order: bool,
     pub mtime: bool,
 }

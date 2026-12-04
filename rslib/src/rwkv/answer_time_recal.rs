@@ -712,8 +712,8 @@ mod tests {
 
     #[test]
     #[cfg_attr(
-        not(rwkv_codec_vectors),
-        ignore = "needs locally supplied RWKV reference vectors"
+        not(rwkv_time_recal_vectors),
+        ignore = "needs time-recal-vectors.json.gz"
     )]
     fn rwkv_time_recal_matches_the_reference() {
         let vectors = vectors();

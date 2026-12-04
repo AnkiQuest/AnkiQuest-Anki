@@ -59,6 +59,7 @@ export class DeckOptionsState {
     readonly currentDeck: DeckConfigsForUpdate_CurrentDeck;
     readonly deckLimits: Writable<DeckConfigsForUpdate_CurrentDeck_Limits>;
     readonly defaults: DeckConfig_Config;
+    readonly fsrs7SchedulingPenaltiesDefault: boolean;
     readonly addonComponents: Writable<DynamicSvelteComponent[]>;
     readonly newCardsIgnoreReviewLimit: Writable<boolean>;
     readonly applyAllParentLimits: Writable<boolean>;
@@ -96,6 +97,7 @@ export class DeckOptionsState {
         this.targetDeckId = targetDeckId;
         this.currentDeck = data.currentDeck!;
         this.defaults = data.defaults!.config!;
+        this.fsrs7SchedulingPenaltiesDefault = data.fsrs7SchedulingPenaltiesDefault;
         this.configs = data.allConfig.map((config) => {
             const configInner = config.config!;
 

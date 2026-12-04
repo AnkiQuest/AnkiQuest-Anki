@@ -809,13 +809,14 @@ impl QueueBuilder {
             &self.context.config_map,
             self.context.timing,
         );
+        self.gathers_suspended_cards = suspended_filter.is_some();
         let sort = match priority {
             NewCardGatherPriority::NoteFieldAscending
             | NewCardGatherPriority::NoteFieldDescending => {
                 let field = self.context.sort_options.new_gather_field.clone();
                 return col.storage.for_each_new_card_by_field(
                     &field,
-                    priority == NewCardGatherPriority::NoteFieldDescending,
+                    priority,
                     self.context.sort_options.suspended_card_order,
                     suspended_filter.as_deref(),
                     |card| {
