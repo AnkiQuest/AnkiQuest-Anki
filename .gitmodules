@@ -1,11 +1,11 @@
 [submodule "ftl/core-repo"]
 	path = ftl/core-repo
-	url = https://github.com/AnkiQuest/AnkiQuest-Anki-Core-I18n.git
+	url = https://github.com/AnkiQuest/anki-core-i18n.git
 	branch = master
 	shallow = true
 [submodule "ftl/qt-repo"]
 	path = ftl/qt-repo
-	url = https://github.com/AnkiQuest/AnkiQuest-Anki-Desktop-Ftl.git
+	url = https://github.com/AnkiQuest/anki-desktop-ftl.git
 	branch = master
 	shallow = true
 [submodule "briefcase-mac-template"]
