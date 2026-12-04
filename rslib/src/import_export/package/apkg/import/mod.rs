@@ -146,13 +146,16 @@ impl ExchangeData {
         if with_scheduling {
             if with_deck_configs {
                 let configs = col.storage.get_deck_config_map()?;
+                let exported = col.get_config_optional(super::EXPORTED_DECK_CONFIGS);
                 data.fsrs_params_by_deck = data
                     .decks
                     .iter()
                     .filter_map(|deck| {
                         let config = configs.get(&deck.config_id()?)?;
-                        // Without exported presets an archive contains only the generated Default.
-                        (config.id != DeckConfigId(1) || config.mtime_secs.0 != 0)
+                        // Older archives can contain the same untouched Default whether
+                        // or not presets were exported. Replay that case with local parameters.
+                        exported
+                            .unwrap_or(config.id != DeckConfigId(1) || config.mtime_secs.0 != 0)
                             .then(|| (deck.id, config.fsrs_params().to_vec()))
                     })
                     .collect();
