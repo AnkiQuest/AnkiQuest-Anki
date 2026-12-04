@@ -1387,6 +1387,12 @@ fn review_order_sql(order: ReviewCardOrder, timing: SchedTimingToday, fsrs: bool
         } else {
             ReviewOrderSubclause::EaseDescending
         }],
+        // retrievability is only available with FSRS; fallback to default order if fsrs is disabled
+        ReviewCardOrder::RetrievabilityAscending | ReviewCardOrder::RetrievabilityDescending
+            if !fsrs =>
+        {
+            vec![ReviewOrderSubclause::Day]
+        }
         ReviewCardOrder::RetrievabilityAscending => {
             vec![ReviewOrderSubclause::RetrievabilityFsrs {
                 timing,
@@ -1458,14 +1464,24 @@ mod test {
     use crate::card::CardQueue;
     use crate::card::CardType;
     use crate::collection::Collection;
+<<<<<<< HEAD
     use crate::decks::Deck;
     use crate::decks::DeckId;
     use crate::decks::NativeDeckName;
+=======
+    use crate::deckconfig::DeckConfig;
+    use crate::deckconfig::ReviewCardOrder;
+>>>>>>> c5e7d84da9c43e95ab60cb2303798339050a0cf4
     use crate::notes::NoteId;
     use crate::revlog::RevlogEntry;
     use crate::revlog::RevlogId;
     use crate::revlog::RevlogReviewKind;
+<<<<<<< HEAD
     use crate::storage::deck::test::add_cards_around_cutoffs;
+=======
+    use crate::scheduler::timing::SchedTimingToday;
+    use crate::storage::card::review_order_sql;
+>>>>>>> c5e7d84da9c43e95ab60cb2303798339050a0cf4
     use crate::storage::SqliteStorage;
     use crate::timestamp::TimestampSecs;
     use crate::types::Usn;
@@ -1473,6 +1489,25 @@ mod test {
     fn create_test_storage() -> SqliteStorage {
         let tr: I18n = I18n::template_only();
         SqliteStorage::open_or_create(Path::new(":memory:"), &tr, false, false).unwrap()
+    }
+
+    #[test]
+    fn retrievability_order_falls_back_without_fsrs() {
+        let timing = SchedTimingToday {
+            days_elapsed: 1,
+            now: TimestampSecs(0),
+            next_day_at: TimestampSecs(86400),
+        };
+        for order in [
+            ReviewCardOrder::RetrievabilityAscending,
+            ReviewCardOrder::RetrievabilityDescending,
+        ] {
+            assert_eq!(
+                review_order_sql(order, timing, false),
+                review_order_sql(DeckConfig::default().inner.review_order(), timing, false)
+            );
+            assert!(review_order_sql(order, timing, true).contains("extract_fsrs_retrievability"));
+        }
     }
 
     #[test]
