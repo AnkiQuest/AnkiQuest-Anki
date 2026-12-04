@@ -168,6 +168,7 @@ pub struct CollectionState {
     /// Last review time by card, valid while mtime, reps and reset boundary
     /// match: each queue build looked it up in the revlog for every due
     /// card.
+    #[allow(clippy::type_complexity)]
     pub(crate) rwkv_last_review_times: HashMap<
         CardId,
         (

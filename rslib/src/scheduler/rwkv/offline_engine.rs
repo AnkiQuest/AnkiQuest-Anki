@@ -83,43 +83,7 @@ fn small_ranks(ranks: crate::rwkv::RankSchedule) -> rwkv_small::RankSchedule {
 }
 
 fn small_inputs(inputs: Vec<ReviewInput>) -> Vec<rwkv_small::ReviewInput> {
-    inputs
-        .into_iter()
-        .map(|input| {
-            let ReviewInput {
-                card_id,
-                note_id,
-                deck_id,
-                preset_id,
-                is_query,
-                ease,
-                duration_millis,
-                card_type,
-                day_offset,
-                current_elapsed_days,
-                current_elapsed_seconds,
-                target_retentions,
-                enforce_grade_order,
-                show_millis,
-            } = input;
-            rwkv_small::ReviewInput {
-                card_id,
-                note_id,
-                deck_id,
-                preset_id,
-                is_query,
-                ease,
-                duration_millis,
-                card_type,
-                day_offset,
-                current_elapsed_days,
-                current_elapsed_seconds,
-                target_retentions,
-                enforce_grade_order,
-                show_millis,
-            }
-        })
-        .collect()
+    inputs.into_iter().collect()
 }
 
 /// The fork's Tiny instant ensemble (SM170): the weight of the Instant model's
@@ -305,6 +269,7 @@ impl Engine {
     /// unrounded intervals in days at the input's target retentions, and
     /// their S90s (the desktop's `predict_many`: a query pass plus one per
     /// simulated answer).
+    #[allow(clippy::type_complexity)]
     pub(super) fn curve_from_warm_up(
         &mut self,
         input: ReviewInput,

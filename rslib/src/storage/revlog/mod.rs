@@ -785,6 +785,7 @@ impl SqliteStorage {
     /// Also returns how many revlog rows were scanned and the newest one's id:
     /// the whole revlog without `card_id` and ignored ids, so the replay stamp
     /// needn't count it again.
+    #[allow(clippy::type_complexity)]
     pub(crate) fn rwkv_historical_review_rows_with_cutoffs(
         &self,
         ignored_review_ids: &[RevlogId],

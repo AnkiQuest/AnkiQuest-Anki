@@ -6,6 +6,8 @@
 //!
 //! usage: rwkv_offline_host <collection.anki2> <model.bin> [out.csv]
 
+#![allow(unused_must_use)]
+
 use std::env;
 use std::fs::File;
 use std::io::BufWriter;
@@ -684,7 +686,7 @@ fn lag_check(
     };
     for index in 0..answers {
         let start = Instant::now();
-        let queued = SchedulerService::get_queued_cards(&mut col, request.clone())?;
+        let queued = SchedulerService::get_queued_cards(&mut col, request)?;
         let fetch_ms = start.elapsed().as_millis();
         let Some(card) = queued.cards.first() else {
             println!(
@@ -770,7 +772,7 @@ fn probe_check(
         );
         let listed = tree_review_count(&tree, deck);
         let start = Instant::now();
-        let queued = SchedulerService::get_queued_cards(&mut col, request.clone())?;
+        let queued = SchedulerService::get_queued_cards(&mut col, request)?;
         let queue_ms = start.elapsed().as_millis();
         let top = queued.cards.first().map(|c| c.card.as_ref().unwrap().id);
         println!(
@@ -988,7 +990,7 @@ fn approx_check(
     let mut passed = std::collections::HashSet::new();
     let (mut unchanged, mut repeats) = (0, 0);
     for index in 0..answers {
-        let queued = SchedulerService::get_queued_cards(&mut col, request.clone())?;
+        let queued = SchedulerService::get_queued_cards(&mut col, request)?;
         let Some(card) = queued.cards.first() else {
             println!("APPROX {index}: queue empty");
             break;
