@@ -1,4 +1,4 @@
-# Copyright: Ankitects Pty Ltd and contributors
+# Copyright: Anki Software, LLC and contributors
 # License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
 """kuma3, from our RWKV forecast add-on (anki-addons/rwkv_forecast/engine.py): projected RWKV recall for every
 review card at future times.

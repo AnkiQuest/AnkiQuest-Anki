@@ -1,4 +1,4 @@
-# Copyright: Ankitects Pty Ltd and contributors
+# Copyright: Anki Software, LLC and contributors
 # License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
 """kuma3: the statistics page's "At a glance" and "Player" boxes (the phone's XpGlance): due today, due tomorrow,
 studied today and the 30-day retention against the deck's target, for the page's deck; then level, XP today,

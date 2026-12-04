@@ -1,4 +1,4 @@
-# Copyright: Ankitects Pty Ltd and contributors
+# Copyright: Anki Software, LLC and contributors
 # License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
 """kuma3: the Anki XP home's boxes under the decks (the phone's XpHome footers): Today ("Studied … today" and the
 RWKV forecast, RwkvForecast.kt's lines), RWKV recall (a dot per review card at its recall now, red line at the

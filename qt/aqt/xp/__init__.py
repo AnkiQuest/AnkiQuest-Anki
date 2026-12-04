@@ -1,4 +1,4 @@
-# Copyright: Ankitects Pty Ltd and contributors
+# Copyright: Anki Software, LLC and contributors
 # License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
 """kuma3: Anki XP on the desktop (code\\kumapie_pc_plan.md, "kuma3 desktop"): the phone's XP game in the reviewer,
 sharing one XP and streak with the phone and kuma3 Skins through the progress notes. Tools > Anki XP turns it off."""

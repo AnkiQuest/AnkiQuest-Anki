@@ -1,4 +1,4 @@
-# Copyright: Ankitects Pty Ltd and contributors
+# Copyright: Anki Software, LLC and contributors
 # License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
 """kuma3: the Anki XP game in the desktop reviewer (the phone's XpReview). Keeps the speed bonus clock, scores each
 answer with game.Game and drives the bar, the chips, the balloons and the sounds in the reviewer's web view

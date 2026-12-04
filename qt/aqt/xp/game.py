@@ -1,4 +1,4 @@
-# Copyright: Ankitects Pty Ltd and contributors
+# Copyright: Anki Software, LLC and contributors
 # License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
 """kuma3: the Anki XP game's rules, a 1:1 port of kuma3's XpGame.kt (AnkiDroid fork, xp/XpGame.kt), itself a port of
 the kuma3 Skins "Anki XP" skin. No Qt, no collection: aqt/xp/review.py feeds it answers, aqt/xp/progress.py the

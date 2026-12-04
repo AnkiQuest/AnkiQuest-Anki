@@ -1,4 +1,4 @@
-# Copyright: Ankitects Pty Ltd and contributors
+# Copyright: Anki Software, LLC and contributors
 # License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
 """kuma3: the Anki XP game's window (the phone's XpWindows): today's quests, trophies, the player's numbers and the
 game's settings (speed clock, sound, daily goal). Opened from the reviewer's game bar."""
