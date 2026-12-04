@@ -7,19 +7,18 @@ export interface Fsrs7SchedulingPenaltySettings {
 
 const KEY = "fsrs7EnableSchedulingPenalties";
 
-export const DEFAULT_FSRS7_SCHEDULING_PENALTIES = true;
-
 function readBool(value: unknown, fallback: boolean): boolean {
     return typeof value === "boolean" ? value : fallback;
 }
 
 export function readFsrs7SchedulingPenaltySettings(
     auxData: Record<string, unknown>,
+    defaultEnabled: boolean,
 ): Fsrs7SchedulingPenaltySettings {
     return {
         enableSchedulingPenalties: readBool(
             auxData[KEY],
-            DEFAULT_FSRS7_SCHEDULING_PENALTIES,
+            defaultEnabled,
         ),
     };
 }
@@ -27,8 +26,9 @@ export function readFsrs7SchedulingPenaltySettings(
 export function withFsrs7SchedulingPenaltySettings(
     auxData: Record<string, unknown>,
     settings: Fsrs7SchedulingPenaltySettings,
+    defaultEnabled: boolean,
 ): Record<string, unknown> | undefined {
-    const current = readFsrs7SchedulingPenaltySettings(auxData);
+    const current = readFsrs7SchedulingPenaltySettings(auxData, defaultEnabled);
     if (
         current.enableSchedulingPenalties === settings.enableSchedulingPenalties
     ) {

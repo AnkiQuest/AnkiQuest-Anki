@@ -1196,9 +1196,6 @@ impl Collection {
         &mut self,
         card_ids: Vec<CardId>,
     ) -> Result<usize> {
-        if !self.get_config_bool(BoolKey::Fsrs) {
-            return Ok(0);
-        }
         self.rebuild_fsrs_states_for_cards(card_ids, |_, preset| {
             preset.fsrs_version == FsrsVersion::Seven
         })
@@ -1209,7 +1206,7 @@ impl Collection {
         card_ids: Vec<CardId>,
         needs_replay: impl Fn(&Card, &FsrsPreset) -> bool,
     ) -> Result<usize> {
-        if card_ids.is_empty() {
+        if card_ids.is_empty() || !self.get_config_bool(BoolKey::Fsrs) {
             return Ok(0);
         }
         let cards = self.all_cards_for_ids(&card_ids, false)?;

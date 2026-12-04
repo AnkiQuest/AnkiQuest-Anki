@@ -8,17 +8,19 @@ import {
     withFsrs7SchedulingPenaltySettings,
 } from "./fsrs-scheduling-penalty-settings";
 
-test("readFsrs7SchedulingPenaltySettings defaults to enabled", () => {
-    expect(readFsrs7SchedulingPenaltySettings({})).toStrictEqual({
-        enableSchedulingPenalties: true,
-    });
+test("a missing or invalid choice follows the backend default", () => {
+    for (const defaultEnabled of [true, false]) {
+        for (const auxData of [{}, { fsrs7EnableSchedulingPenalties: "invalid" }]) {
+            expect(readFsrs7SchedulingPenaltySettings(auxData, defaultEnabled)).toStrictEqual({
+                enableSchedulingPenalties: defaultEnabled,
+            });
+        }
+    }
 });
 
 test("readFsrs7SchedulingPenaltySettings reads a stored opt-out", () => {
     expect(
-        readFsrs7SchedulingPenaltySettings({
-            fsrs7EnableSchedulingPenalties: false,
-        }),
+        readFsrs7SchedulingPenaltySettings({ fsrs7EnableSchedulingPenalties: false }, true),
     ).toStrictEqual({
         enableSchedulingPenalties: false,
     });
@@ -33,6 +35,7 @@ test("withFsrs7SchedulingPenaltySettings stores an opt-out", () => {
             {
                 enableSchedulingPenalties: false,
             },
+            true,
         ),
     ).toStrictEqual({
         unrelated: "keep",
@@ -49,6 +52,7 @@ test("withFsrs7SchedulingPenaltySettings is a no-op when value is unchanged", ()
             {
                 enableSchedulingPenalties: true,
             },
+            false,
         ),
     ).toBeUndefined();
 });
@@ -60,6 +64,7 @@ test("withFsrs7SchedulingPenaltySettings does not persist the default", () => {
             {
                 enableSchedulingPenalties: true,
             },
+            true,
         ),
     ).toBeUndefined();
 });

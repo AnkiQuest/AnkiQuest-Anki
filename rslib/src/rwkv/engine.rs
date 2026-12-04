@@ -9753,13 +9753,13 @@ unsafe fn update_recurrence_head_avx2(
 ) {
     use std::arch::x86_64::*;
 
-    debug_assert_eq!(k.len(), HEAD_SIZE);
-    debug_assert_eq!(v.len(), HEAD_SIZE);
-    debug_assert_eq!(w.len(), HEAD_SIZE);
-    debug_assert_eq!(a.len(), HEAD_SIZE);
-    debug_assert_eq!(key_deformed.len(), HEAD_SIZE);
-    debug_assert_eq!(state.len(), HEAD_SIZE * HEAD_SIZE);
-    debug_assert_eq!(next_state.len(), HEAD_SIZE * HEAD_SIZE);
+    assert_eq!(k.len(), HEAD_SIZE);
+    assert_eq!(v.len(), HEAD_SIZE);
+    assert_eq!(w.len(), HEAD_SIZE);
+    assert_eq!(a.len(), HEAD_SIZE);
+    assert_eq!(key_deformed.len(), HEAD_SIZE);
+    assert_eq!(state.len(), HEAD_SIZE * HEAD_SIZE);
+    assert_eq!(next_state.len(), HEAD_SIZE * HEAD_SIZE);
 
     for row in 0..HEAD_SIZE {
         let state_dot = _mm256_set1_ps(state_dot_k[row]);

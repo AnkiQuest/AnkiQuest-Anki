@@ -2497,6 +2497,41 @@ pub(crate) mod test {
     }
 
     #[test]
+    fn a_review_step_without_its_seconds_uses_the_due_day_and_keeps_its_kind() -> Result<()> {
+        for (kind, review_kind) in [
+            (CardType::Learn, RevlogReviewKind::Learning),
+            (CardType::Relearn, RevlogReviewKind::Relearning),
+        ] {
+            let mut col = Collection::new();
+            col.set_config_bool(BoolKey::Fsrs, true, false)?;
+            col.set_config_bool(BoolKey::FsrsLearningQueuesDisabled, true, false)?;
+            let nt = col.get_notetype_by_name("Basic")?.unwrap();
+            let mut note = nt.new_note();
+            col.add_note(&mut note, DeckId(1))?;
+            let today = col.timing_today()?.days_elapsed as i32;
+            let mut card = col.get_first_card();
+            card.ctype = kind;
+            card.queue = CardQueue::Review;
+            card.interval = 1;
+            card.remaining_steps = 1;
+            card.due = today + 1;
+            card.last_review_time = Some(TimestampSecs::now().adding_secs(-10_800));
+            card.review_step_secs = None;
+            col.storage.update_card(&card)?;
+
+            assert!(col.get_next_card()?.is_none());
+            card.due = today;
+            col.storage.update_card(&card)?;
+            col.clear_study_queues();
+            assert_eq!(col.answer_good().card_id, card.id);
+            let log = col.storage.get_revlog_entries_for_card(card.id)?;
+            assert_eq!(log.len(), 1);
+            assert_eq!(log[0].review_kind, review_kind);
+        }
+        Ok(())
+    }
+
+    #[test]
     fn fractional_scheduling_obeys_same_day_setting_when_no_preset_step_applies() -> Result<()> {
         for allow_same_day in [false, true] {
             for skip_learning_queue in [false, true] {

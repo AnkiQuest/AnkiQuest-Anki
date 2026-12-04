@@ -15,6 +15,7 @@ use std::collections::BTreeMap;
 use std::io;
 use std::sync::atomic::AtomicBool;
 use std::sync::atomic::AtomicU32;
+use std::sync::atomic::Ordering;
 
 use anki_proto::collection::ComputeRetentionProgress;
 use anki_proto::scheduler::rwkv_comparison_options::Learner;
@@ -65,7 +66,8 @@ impl Collection {
     /// Without RWKV-Curve's model (RWKV-Instant alone runs the size's
     /// Instant model) there is nothing to simulate with, as on the desktop.
     pub(crate) fn rwkv_offline_workload_available(&mut self) -> bool {
-        registered_model().is_none_or(|model| !model.instant_only)
+        self.registered_model()
+            .is_none_or(|model| !model.instant_only)
     }
 
     pub(crate) fn rwkv_offline_workload_start(
@@ -123,7 +125,12 @@ impl Collection {
             RUNNING.store(false, Ordering::Release);
             Ok(runtime)
         });
-        *building = Some((self.col_path.clone(), handle));
+        *building = Some(OfflineBuild {
+            collection: self.col_path.clone(),
+            calibration: false,
+            progress: Default::default(),
+            handle,
+        });
         Ok(())
     }
 

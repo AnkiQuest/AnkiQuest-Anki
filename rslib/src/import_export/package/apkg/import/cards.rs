@@ -133,8 +133,8 @@ impl Context<'_> {
                     || (incomplete && preset.fsrs_version == crate::deckconfig::FsrsVersion::Seven)
             },
         ) {
-            // These derived states can be repaired later. The imported cards,
-            // notes and review history are already valid on their own.
+            // Each card's repair is independent. Keep completed repairs and the
+            // imported state for the remaining cards, along with their history.
             tracing::warn!(?err, "repairing imported FSRS memory states failed");
         }
         Ok(())
