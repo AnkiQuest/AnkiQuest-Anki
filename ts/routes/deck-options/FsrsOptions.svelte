@@ -28,6 +28,9 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
         readFsrs7SchedulingPenaltySettings,
         withFsrs7SchedulingPenaltySettings,
     } from "./fsrs-scheduling-penalty-settings";
+    import { isDesktop } from "@tslib/platform";
+    import RwkvForecast from "./RwkvForecast.svelte";
+    import RwkvOfflineStatus from "./RwkvOfflineStatus.svelte";
     import SpinBoxFloatRow from "./SpinBoxFloatRow.svelte";
     import Warning from "./Warning.svelte";
     import ParamsInputRow from "./ParamsInputRow.svelte";
@@ -60,6 +63,7 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
     }
 
     const config = state.currentConfig;
+    const presetName = state.currentPresetName;
     const auxData = state.currentAuxData;
     function getPenalties(): boolean {
         return readFsrs7SchedulingPenaltySettings(
@@ -433,6 +437,14 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
 >
     {tr.deckConfigFsrsDesiredRetentionHelpMeDecideExperimental()}
 </button>
+
+{#if !isDesktop() && usesRwkv($config)}
+    <RwkvOfflineStatus />
+    <RwkvForecast
+        presetSearch={$presetName.replace(/([\\"])/g, "\\$1")}
+        selected={effectiveDesiredRetention}
+    />
+{/if}
 
 <Warning warning={desiredRetentionChangeInfo} className={"alert-info two-line"} />
 <Warning warning={desiredRetentionWarning} className={retentionWarningClass} />
