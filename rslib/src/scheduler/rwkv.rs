@@ -692,7 +692,10 @@ impl Collection {
         include_suspended_review: bool,
         first_review_elapsed_from_card_creation: bool,
     ) -> Result<Option<RwkvReviewInputState>> {
-        let phase_queue = if card.queue == CardQueue::Review && card.review_step_due_at().is_some()
+        // A generated step keeps its learning phase even if another client
+        // saved the card without its optional step duration.
+        let phase_queue = if card.queue == CardQueue::Review
+            && (is_model_learning_step(card) || card.review_step_due_at().is_some())
         {
             CardQueue::Learn
         } else {
@@ -957,6 +960,12 @@ pub(crate) struct RwkvReviewCandidateMetadata {
     pub(crate) review_step_due: Option<bool>,
 }
 
+fn is_model_learning_step(card: &Card) -> bool {
+    matches!(card.ctype, CardType::Learn | CardType::Relearn)
+        && !card.is_filtered()
+        && card.remaining_steps() == 0
+}
+
 pub(crate) fn rwkv_review_candidate_metadata(
     col: &mut Collection,
     card_ids: &[CardId],
@@ -970,9 +979,7 @@ pub(crate) fn rwkv_review_candidate_metadata(
 
     for card in cards {
         let model_step_in_learning = matches!(card.queue, CardQueue::Learn | CardQueue::DayLearn)
-            && !card.is_filtered()
-            && card.remaining_steps() == 0
-            && matches!(card.ctype, CardType::Learn | CardType::Relearn);
+            && is_model_learning_step(&card);
         if card.queue != CardQueue::Review && !model_step_in_learning {
             continue;
         }
@@ -1423,7 +1430,7 @@ fn rwkv_enabled_deck_ids(
         .collect()
 }
 
-fn rwkv_config_active(config: &DeckConfig) -> bool {
+pub(crate) fn rwkv_config_active(config: &DeckConfig) -> bool {
     config.inner.rwkv_review_enabled || config.inner.rwkv_review_instant_order_enabled
 }
 

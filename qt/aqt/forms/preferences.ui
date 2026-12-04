@@ -805,6 +805,26 @@
         </widget>
        </item>
        <item>
+        <widget class="QCheckBox" name="campaign_public">
+         <property name="text">
+          <string>qt_misc_campaign_public</string>
+         </property>
+        </widget>
+       </item>
+       <item>
+        <widget class="QLabel" name="campaign_public_help">
+         <property name="text">
+          <string>qt_misc_campaign_public_help</string>
+         </property>
+         <property name="wordWrap">
+          <bool>true</bool>
+         </property>
+        </widget>
+       </item>
+       <item>
+        <layout class="QVBoxLayout" name="campaign_id_layout"/>
+       </item>
+       <item>
         <widget class="QGroupBox" name="groupBox_6">
          <property name="title">
           <string>preferences_account</string>

@@ -23,12 +23,17 @@ from aqt.qt import (
     QDialogButtonBox,
     QLabel,
     QObject,
+    QPushButton,
     QTimer,
+    QVBoxLayout,
     QWidget,
     pyqtSignal,
 )
 
 REQUEST_URL = "https://www.dropbox.com/request/Test123"
+# The consent wording donors tick now, and values stored by earlier builds.
+CONSENT_V4 = "dx-consent-v4"
+LEGACY_TICKS = [True, "dx-consent-v2", "dx-consent-v3"]
 
 
 class FakeUpload(QObject):
@@ -37,10 +42,13 @@ class FakeUpload(QObject):
     progress = pyqtSignal(int)
     done = pyqtSignal(int)
 
-    def __init__(self, path, collection_id, inspect=None, result=True):
+    def __init__(
+        self, path, collection_id, public_sharing=False, inspect=None, result=True
+    ):
         super().__init__()
         self.path = path
         self.collection_id = collection_id
+        self.public_sharing = public_sharing
         self.inspect = inspect
         self.result = result
         self.started = self.stopped = False
@@ -255,6 +263,8 @@ def test_one_time_upload_from_invitation(tmp_path, monkeypatch, valid_receipt, c
     synced_id = "f8098c7e-e2cd-461d-a57f-a9155a404e4d"
     broker_ids = []
     clients = []
+    sharing_headers = []
+    consent_texts = []
     uploaded = []
 
     class Handler(BaseHTTPRequestHandler):
@@ -268,9 +278,13 @@ def test_one_time_upload_from_invitation(tmp_path, monkeypatch, valid_receipt, c
                         self.headers.get("X-Campaign-Client-Version"),
                     )
                 )
+                sharing_headers.append(self.headers.get("X-Campaign-Public-Sharing"))
+                consent_texts.append(self.headers.get("X-Campaign-Consent-Text"))
             else:
-                # Dropbox never gets the client labels.
+                # Dropbox never gets the client labels or the sharing choice.
                 assert self.headers.get("X-Campaign-Client") is None
+                assert self.headers.get("X-Campaign-Public-Sharing") is None
+                assert self.headers.get("X-Campaign-Consent-Text") is None
             if self.path == "/v1/upload-link":
                 response = {"link": origin + "/collection"}
             elif self.path == "/v1/upload-session":
@@ -341,6 +355,9 @@ def test_one_time_upload_from_invitation(tmp_path, monkeypatch, valid_receipt, c
         dialog = app.activeModalWidget()
         assert dialog.proceed.text() == "Upload my collection"
         assert not dialog.findChild(campaign.QCheckBox).isChecked()
+        assert not dialog.findChild(
+            campaign.QCheckBox, "campaignPublicSharing"
+        ).isChecked()
         dialog.proceed.click()
 
     try:
@@ -349,6 +366,9 @@ def test_one_time_upload_from_invitation(tmp_path, monkeypatch, valid_receipt, c
         wait_until_idle(app)
         assert broker_ids == [synced_id]
         assert clients == [("anki-rwkv", version_with_build())]
+        # The checkbox was left unchecked, so the request says no.
+        assert sharing_headers == ["no"]
+        assert consent_texts == [campaign.CONSENT_TEXT_VERSION]
         assert progress[0] == (100, 0, col.tr.qt_misc_campaign_uploading(percent=0))
         assert progress[-1] == (100, 100, col.tr.qt_misc_campaign_waiting_for_receipt())
         if chunked:
@@ -404,7 +424,7 @@ def test_monthly_upload_enrollment_and_due_startup(tmp_path, monkeypatch):
     monkeypatch.setattr(transfer, "tooltip", tip)
 
     note = col.new_note(col.models.by_name("Basic"))
-    note.fields = ["excluded front", "included back"]
+    note.fields = ["private front", "private back"]
     col.add_note(note, 1)
     private = col.new_note(col.models.by_name("Basic"))
     private.fields = ["excluded deck front", "excluded deck back"]
@@ -432,8 +452,9 @@ def test_monthly_upload_enrollment_and_due_startup(tmp_path, monkeypatch):
         copy = Collection(db)
         try:
             assert copy.find_notes("") == [note.id]
-            assert copy.get_note(note.id).fields == ["", "included back"]
+            assert copy.get_note(note.id).fields == ["", ""]
             assert not copy.models.by_name("Basic")["tmpls"][0]["qfmt"]
+            assert not copy.models.by_name("Basic")["tmpls"][0]["afmt"]
             assert copy.get_config(campaign.COLLECTION_ID) == collection_id
         finally:
             copy.close()
@@ -456,10 +477,6 @@ def test_monthly_upload_enrollment_and_due_startup(tmp_path, monkeypatch):
                 "Private", Qt.MatchFlag.MatchExactly
             )
             excluded_deck.setCheckState(Qt.CheckState.Unchecked)
-            (basic,) = editor.types.findItems("Basic", Qt.MatchFlag.MatchExactly)
-            editor.types.setCurrentItem(basic)
-            editor.fields.item(0).setCheckState(Qt.CheckState.Unchecked)
-            editor.templates.item(0).setCheckState(Qt.CheckState.Unchecked)
             buttons = editor.findChild(QDialogButtonBox).buttons()
             next(b for b in buttons if b.text() == "Save preferences").click()
 
@@ -487,7 +504,7 @@ def test_monthly_upload_enrollment_and_due_startup(tmp_path, monkeypatch):
         tip.assert_called_once_with(
             col.tr.qt_misc_campaign_thanks(), period=8000, parent=mw
         )
-        assert col.get_note(note.id).fields == ["excluded front", "included back"]
+        assert col.get_note(note.id).fields == ["private front", "private back"]
         assert [call.args[1] for call in upload.call_args_list] == [
             col.get_config(campaign.COLLECTION_ID)
         ] * 2
@@ -496,7 +513,13 @@ def test_monthly_upload_enrollment_and_due_startup(tmp_path, monkeypatch):
         checkbox = campaign.QCheckBox()
         prefs = SimpleNamespace(
             prof=mw.pm.profile,
-            form=SimpleNamespace(campaign_monthly=checkbox),
+            mw=mw,
+            form=SimpleNamespace(
+                campaign_monthly=checkbox,
+                campaign_public=campaign.QCheckBox(),
+                campaign_public_help=QLabel(),
+                campaign_id_layout=campaign.QVBoxLayout(),
+            ),
             setup_network=Mock(),
             update_network=Mock(),
         )
@@ -512,79 +535,6 @@ def test_monthly_upload_enrollment_and_due_startup(tmp_path, monkeypatch):
         invitation.assert_called_once_with(mw, campaign.Campaign(REQUEST_URL, None))
         assert upload.call_count == 2
         checkbox.close()
-    finally:
-        col.close()
-        mw.close()
-
-
-def test_sharing_preferences_follow_note_types_and_survive_reopening(
-    tmp_path, monkeypatch
-):
-    from aqt.donation_sharing import SHARING, SharingDialog
-    from aqt.qt import QDialogButtonBox, Qt
-
-    monkeypatch.setenv("QT_QPA_PLATFORM", "offscreen")
-    app = QApplication.instance() or QApplication([])
-    mw = QWidget()
-    mw.taskman = SimpleNamespace(run_in_background=run_immediately)
-    col = Collection(str(tmp_path / "preferences.anki2"))
-    mw.col = col
-    mw.pm = SimpleNamespace(profile={}, save=Mock())
-    checked = Qt.CheckState.Checked
-    unchecked = Qt.CheckState.Unchecked
-
-    def open_editor():
-        dialog = SharingDialog(mw, mw)
-        dialog.show()
-        app.processEvents()
-        return dialog
-
-    def select_type(dialog, name):
-        (item,) = dialog.types.findItems(name, Qt.MatchFlag.MatchExactly)
-        dialog.types.setCurrentItem(item)
-
-    def click(dialog, label):
-        buttons = dialog.findChild(QDialogButtonBox).buttons()
-        next(button for button in buttons if button.text() == label).click()
-
-    try:
-        dialog = open_editor()
-        select_type(dialog, "Basic (and reversed card)")
-        assert [dialog.fields.item(i).checkState() for i in range(2)] == [
-            checked,
-            checked,
-        ]
-        dialog.search.setText("front")
-        assert dialog.fields.item(1).isHidden()
-        dialog.fields.item(0).setCheckState(unchecked)
-        dialog.templates.item(1).setCheckState(unchecked)
-        select_type(dialog, "Basic")
-        assert dialog.fields.item(0).checkState() == checked
-        click(dialog, "Save preferences")
-        assert SHARING in mw.pm.profile
-
-        model = col.models.by_name("Basic (and reversed card)")
-        col.models.add_field(model, col.models.new_field("Later addition"))
-        col.models.update_dict(model)
-        dialog = open_editor()
-        select_type(dialog, model["name"])
-        assert [dialog.fields.item(i).checkState() for i in range(3)] == [
-            unchecked,
-            checked,
-            unchecked,
-        ]
-        assert [dialog.templates.item(i).checkState() for i in range(2)] == [
-            checked,
-            unchecked,
-        ]
-        select_type(dialog, "Basic")
-        dialog.exclude_fields.click()
-        assert dialog.fields.item(0).checkState() == unchecked
-        click(dialog, "Cancel")
-        dialog = open_editor()
-        select_type(dialog, "Basic")
-        assert dialog.fields.item(0).checkState() == checked
-        dialog.reject()
     finally:
         col.close()
         mw.close()
@@ -615,87 +565,43 @@ def test_note_types_can_be_excluded_and_bulk_toggled(tmp_path, monkeypatch):
         (item,) = dialog.types.findItems(name, Qt.MatchFlag.MatchExactly)
         return item
 
-    def select_type(dialog, name):
-        dialog.types.setCurrentItem(type_item(dialog, name))
-
     def states(widget):
         return [widget.item(i).checkState() for i in range(widget.count())]
 
-    def editable(dialog):
-        controls = (
-            dialog.fields,
-            dialog.templates,
-            dialog.search,
-            dialog.include_fields,
-            dialog.exclude_fields,
-        )
-        return {control.isEnabled() for control in controls}
-
-    try:
-        dialog = open_editor()
-        assert set(states(dialog.types)) == {checked}
-        select_type(dialog, reversed_name)
-        dialog.fields.item(0).setCheckState(unchecked)
-        type_item(dialog, reversed_name).setCheckState(unchecked)
-        assert editable(dialog) == {False}
-        assert states(dialog.fields) == [unchecked, checked]
-        type_item(dialog, reversed_name).setCheckState(checked)
-        assert editable(dialog) == {True}
-        assert states(dialog.fields) == [unchecked, checked]
-        assert states(dialog.templates) == [checked, checked]
-
-        # Field buttons act only on the fields the search leaves visible.
-        select_type(dialog, "Basic")
-        dialog.search.setText("front")
-        dialog.exclude_fields.click()
-        assert states(dialog.fields) == [unchecked, checked]
-        dialog.search.setText("")
-        dialog.include_fields.click()
-        assert states(dialog.fields) == [checked, checked]
-        dialog.search.setText("back")
-        dialog.exclude_fields.click()
-        dialog.search.setText("")
-        assert states(dialog.fields) == [checked, unchecked]
-
-        # Including a type with nothing selected selects all of it.
-        select_type(dialog, "Cloze")
-        dialog.exclude_fields.click()
-        dialog.templates.item(0).setCheckState(unchecked)
-        type_item(dialog, "Cloze").setCheckState(unchecked)
-        type_item(dialog, "Cloze").setCheckState(checked)
-        assert set(states(dialog.fields)) == set(states(dialog.templates)) == {checked}
-
-        dialog.exclude_types.click()
-        assert set(states(dialog.types)) == {unchecked}
-        assert editable(dialog) == {False}
-        dialog.include_types.click()
-        assert set(states(dialog.types)) == {checked}
-        assert editable(dialog) == {True}
-        select_type(dialog, reversed_name)
-        assert states(dialog.fields) == [unchecked, checked]
-        select_type(dialog, "Basic")
-        assert states(dialog.fields) == [checked, unchecked]
-
-        type_item(dialog, reversed_name).setCheckState(unchecked)
+    def save(dialog):
         next(
             b
             for b in dialog.findChildren(campaign.QPushButton)
             if b.text() == "Save preferences"
         ).click()
-        reversed_id = str(col.models.by_name(reversed_name)["id"])
-        assert mw.pm.profile[SHARING][reversed_id]["include"] is False
 
+    try:
+        dialog = open_editor()
+        assert set(states(dialog.types)) == {checked}
+        # Only decks and note types are chosen: card text is never shared.
+        assert not hasattr(dialog, "fields") and not hasattr(dialog, "templates")
+        dialog.exclude_types.click()
+        assert set(states(dialog.types)) == {unchecked}
+        dialog.include_types.click()
+        assert set(states(dialog.types)) == {checked}
+        type_item(dialog, reversed_name).setCheckState(unchecked)
+        save(dialog)
+        reversed_id = str(col.models.by_name(reversed_name)["id"])
+        assert mw.pm.profile[SHARING][reversed_id] == {"include": False}
+        basic_id = str(col.models.by_name("Basic")["id"])
+        assert mw.pm.profile[SHARING][basic_id] == {"include": True}
+
+        # New note types start excluded once a selection is saved, and
+        # cancelling keeps the saved choices.
         added = col.models.copy(col.models.by_name("Basic"))
         dialog = open_editor()
         assert type_item(dialog, reversed_name).checkState() == unchecked
         assert type_item(dialog, added["name"]).checkState() == unchecked
         assert type_item(dialog, "Basic").checkState() == checked
-        select_type(dialog, reversed_name)
-        assert editable(dialog) == {False}
-        assert states(dialog.fields) == [unchecked, checked]
-        select_type(dialog, added["name"])
-        assert editable(dialog) == {False}
-        assert set(states(dialog.fields)) == {unchecked}
+        type_item(dialog, "Basic").setCheckState(unchecked)
+        dialog.reject()
+        dialog = open_editor()
+        assert type_item(dialog, "Basic").checkState() == checked
         dialog.reject()
     finally:
         col.close()
@@ -710,16 +616,58 @@ def test_saved_note_types_without_include_stay_included():
         "flds": [{"id": 1, "name": "Front"}, {"id": 2, "name": "Back"}],
         "tmpls": [{"id": 3, "name": "Card 1"}],
     }
+    # Field and template keys saved by older builds are ignored.
     saved = {"7": {"flds": ["id:1:Front"], "tmpls": []}}
-    assert current_choices([model], saved) == {
-        "7": {"include": True, "flds": ["id:1:Front"], "tmpls": []}
-    }
+    assert current_choices([model], saved) == {"7": {"include": True}}
+    assert current_choices(
+        [model], {"7": {"include": False, "flds": ["id:1:Front"]}}
+    ) == {"7": {"include": False}}
     assert current_choices([model], {})["7"]["include"] is False
-    assert current_choices([model], None)["7"] == {
-        "include": True,
-        "flds": ["id:1:Front", "id:2:Back"],
-        "tmpls": ["id:3:Card 1"],
-    }
+    assert current_choices([model], None) == {"7": {"include": True}}
+
+
+def test_fields_and_templates_saved_as_shared_are_still_left_out(tmp_path):
+    from anki._backend import RustBackend
+    from aqt.donation_sharing import current_choices, export_campaign
+
+    col = Collection(str(tmp_path / "legacy.anki2"))
+    path = str(tmp_path / "campaign.colpkg")
+    try:
+        basic = col.models.by_name("Basic")
+        note = col.new_note(basic)
+        note.fields = ["private front", "private back"]
+        col.add_note(note, 1)
+        # A preference saved before this change, sharing every field and
+        # template of Basic.
+        saved = {
+            str(basic["id"]): {
+                "include": True,
+                "flds": [f"id:{f['id']}:{f['name']}" for f in basic["flds"]],
+                "tmpls": [f"id:{t['id']}:{t['name']}" for t in basic["tmpls"]],
+            }
+        }
+        export_campaign(col, path, current_choices(col.models.all(), saved), [1], "id")
+    finally:
+        col.close()
+
+    folder = tmp_path / "copy"
+    folder.mkdir()
+    db = str(folder / "copy.anki2")
+    RustBackend().import_collection_package(
+        backup_path=path,
+        col_path=db,
+        media_folder=str(folder / "media"),
+        media_db=str(folder / "media.db"),
+    )
+    copy = Collection(db)
+    try:
+        assert copy.find_notes("") == [note.id]
+        assert copy.get_note(note.id).fields == ["", ""]
+        template = copy.models.by_name("Basic")["tmpls"][0]
+        assert not template["qfmt"] and not template["afmt"]
+        assert not copy.models.by_name("Basic")["css"]
+    finally:
+        copy.close()
 
 
 @pytest.mark.parametrize("scope", ["intersection", "no decks", "no types"])
@@ -781,8 +729,6 @@ def test_export_matches_deck_and_type_review_preview(tmp_path, monkeypatch, scop
         uncheck(editor.decks, "Default::Private")
         assert editor.reviews.text() == review_label(count=4)
         uncheck(editor.types, "Basic (type in the answer)")
-        assert editor.reviews.text() == review_label(count=3)
-        editor.exclude_fields.click()
         assert editor.reviews.text() == review_label(count=3)
         if scope == "no decks":
             editor.set_all_decks(False)
@@ -868,24 +814,18 @@ def test_invitation_shows_the_current_sharing_state(tmp_path, monkeypatch):
         campaign._invite(mw, campaign.Campaign(REQUEST_URL, None))
         return shown[-1]
 
-    try:
-        assert invite(None) == deck_summary + col.tr.qt_misc_campaign_sharing_all(
-            notetype_count=len(models)
+    def types_summary(selected):
+        return col.tr.qt_misc_campaign_notetype_count(
+            selected=selected, total=len(models)
         )
+
+    try:
+        assert invite(None) == deck_summary + types_summary(len(models))
         assert invite({}) == col.tr.qt_misc_campaign_sharing_empty()
-        # Fields of excluded note types do not count.
         choices = current_choices(models, None)
-        basic = col.models.by_name("Basic")
-        choices[str(basic["id"])]["flds"] = choices[str(basic["id"])]["flds"][:1]
         cloze = col.models.by_name("Cloze")
         choices[str(cloze["id"])]["include"] = False
-        included = [m for m in models if m["id"] != cloze["id"]]
-        assert invite(choices) == deck_summary + col.tr.qt_misc_campaign_sharing_some(
-            selected=sum(len(m["flds"]) for m in included) - 1,
-            total=sum(len(m["flds"]) for m in included),
-            included_count=len(included),
-            notetype_count=len(models),
-        )
+        assert invite(choices) == deck_summary + types_summary(len(models) - 1)
 
         def include_everything(dialog):
             def save():
@@ -904,16 +844,140 @@ def test_invitation_shows_the_current_sharing_state(tmp_path, monkeypatch):
             shown.append(dialog.findChild(QLabel, "campaignSharingState").text())
             later(dialog)
 
-        assert invite(
-            {}, include_everything
-        ) == deck_summary + col.tr.qt_misc_campaign_sharing_all(
-            notetype_count=len(models)
+        assert invite({}, include_everything) == deck_summary + types_summary(
+            len(models)
         )
         assert shown[-2] == col.tr.qt_misc_campaign_sharing_empty()
         prepare.assert_not_called()
     finally:
         col.close()
         mw.close()
+
+
+@pytest.mark.parametrize(
+    ("saved", "click", "button", "stored"),
+    [
+        (None, False, "Upload my collection", None),
+        (None, True, "Upload my collection", CONSENT_V4),
+        (CONSENT_V4, False, "Upload my collection", CONSENT_V4),
+        (CONSENT_V4, True, "Upload my collection", None),
+        (None, True, "Later", None),
+        (CONSENT_V4, True, "Later", CONSENT_V4),
+        (CONSENT_V4, True, "Don’t remind me", CONSENT_V4),
+        # A tick of an earlier wording shows unticked and is not kept.
+        *((legacy, False, "Upload my collection", None) for legacy in LEGACY_TICKS),
+        *(
+            (legacy, True, "Upload my collection", CONSENT_V4)
+            for legacy in LEGACY_TICKS
+        ),
+    ],
+)
+def test_invitation_stores_the_public_sharing_choice_only_on_upload(
+    tmp_path, monkeypatch, saved, click, button, stored
+):
+    monkeypatch.setenv("QT_QPA_PLATFORM", "offscreen")
+    app = QApplication.instance() or QApplication([])
+    mw = QWidget()
+    col = Collection(str(tmp_path / "public.anki2"))
+    mw.col = col
+    mw.pm = SimpleNamespace(profile={}, save=Mock())
+    if saved is not None:
+        mw.pm.profile[campaign.PUBLIC_SHARING] = saved
+    use_tr(monkeypatch, col)
+    stored_at_prepare = []
+
+    def prepare(mw, automatic, scheduled=False):
+        stored_at_prepare.append(mw.pm.profile.get(campaign.PUBLIC_SHARING))
+
+    monkeypatch.setattr(transfer, "prepare", prepare)
+    shown = []
+
+    def answer():
+        dialog = app.activeModalWidget()
+        public = dialog.findChild(campaign.QCheckBox, "campaignPublicSharing")
+        monthly = dialog.findChild(campaign.QCheckBox)
+        # The new checkbox comes right after the monthly one and its help.
+        layout = dialog.content
+        order = [layout.itemAt(i).widget() for i in range(layout.count())]
+        assert order.index(public) == order.index(monthly) + 2
+        assert order[order.index(public) + 1].text() == (
+            col.tr.qt_misc_campaign_public_help()
+        )
+        assert public.text() == col.tr.qt_misc_campaign_public()
+        shown.append(public.isChecked())
+        if click:
+            public.click()
+        next(b for b in dialog.buttons.buttons() if b.text() == button).click()
+
+    try:
+        QTimer.singleShot(0, answer)
+        campaign._invite(mw, campaign.Campaign(REQUEST_URL, None))
+        # Never pre-checked for a donor who has not ticked the current wording.
+        assert shown == [saved == CONSENT_V4]
+        assert mw.pm.profile.get(campaign.PUBLIC_SHARING) == stored
+        # The choice is already saved when the upload starts.
+        assert stored_at_prepare == (
+            [stored] if button == "Upload my collection" else []
+        )
+    finally:
+        col.close()
+        mw.close()
+
+
+@pytest.mark.parametrize(
+    ("visible", "saved", "checked", "stored"),
+    [
+        (True, CONSENT_V4, True, CONSENT_V4),
+        (True, CONSENT_V4, False, None),
+        (True, None, True, CONSENT_V4),
+        (False, CONSENT_V4, False, CONSENT_V4),
+        # A tick of an earlier wording shows unticked until the donor ticks again.
+        *((True, legacy, False, None) for legacy in LEGACY_TICKS),
+        *((True, legacy, True, CONSENT_V4) for legacy in LEGACY_TICKS),
+    ],
+)
+def test_preferences_change_public_sharing_only_for_monthly_donors(
+    tmp_path, monkeypatch, qapp, visible, saved, checked, stored
+):
+    from _aqt.forms import preferences_qt6
+
+    col = Collection(str(tmp_path / "prefs.anki2"))
+    monkeypatch.setattr(preferences_qt6, "tr", col.tr)
+    profile = {campaign.AUTO_UPLOAD: True} if visible else {}
+    if saved is not None:
+        profile[campaign.PUBLIC_SHARING] = saved
+    dialog = QDialog()
+    form = preferences_qt6.Ui_Preferences()
+    form.setupUi(dialog)
+    public = form.campaign_public
+    help_text = form.campaign_public_help
+    prefs = SimpleNamespace(
+        prof=profile,
+        mw=SimpleNamespace(col=Mock(get_config=Mock(return_value=None))),
+        form=form,
+        setup_network=Mock(),
+        update_network=Mock(),
+    )
+
+    try:
+        Preferences.setup_profile(prefs)
+        assert public.isHidden() is not visible
+        # The full consent text sits right under the checkbox, shown with it.
+        assert help_text.isHidden() is not visible
+        assert help_text.text() == col.tr.qt_misc_campaign_public_help()
+        assert help_text.wordWrap()
+        layout = form.verticalLayout_4
+        assert layout.indexOf(help_text) == layout.indexOf(public) + 1
+        assert public.isChecked() == (saved == CONSENT_V4)
+        public.setChecked(checked)
+        Preferences.update_profile(prefs)
+    finally:
+        col.close()
+        dialog.close()
+
+    assert profile.get(campaign.PUBLIC_SHARING) == stored
+    # Withdrawing consent leaves the monthly enrollment alone.
+    assert profile.get(campaign.AUTO_UPLOAD) is (True if visible else None)
 
 
 @pytest.fixture
@@ -965,8 +1029,10 @@ def scheduled(tmp_path, monkeypatch):
         if not env.defer_export:
             on_success()
 
-    def upload(path, collection_id):
-        env.uploads.append(FakeUpload(path, collection_id, result=env.result))
+    def upload(path, collection_id, public_sharing):
+        env.uploads.append(
+            FakeUpload(path, collection_id, public_sharing, result=env.result)
+        )
         return env.uploads[-1]
 
     monkeypatch.setattr(transfer, "_export", export)
@@ -1131,3 +1197,349 @@ def test_profile_close_stops_a_background_transfer(scheduled):
     assert not transfer.busy() and path.exists()
     exported()
     assert len(scheduled.uploads) == 1 and not path.parent.exists()
+
+
+@pytest.mark.parametrize("saved", [None, CONSENT_V4, *LEGACY_TICKS])
+def test_every_upload_sends_the_saved_public_sharing_choice(scheduled, saved):
+    if saved is not None:
+        scheduled.profile[campaign.PUBLIC_SHARING] = saved
+    # Only a tick of the current wording allows publishing.
+    expected = saved == CONSENT_V4
+
+    # Scheduled upload.
+    campaign.check_campaign(scheduled.mw)
+    # Manual upload, after the stored choice changed in between.
+    transfer.prepare(scheduled.mw, automatic=False)
+    scheduled.profile.pop(campaign.PUBLIC_SHARING, None)
+    transfer.prepare(scheduled.mw, automatic=False)
+
+    assert [u.public_sharing for u in scheduled.uploads] == [expected, expected, False]
+
+
+@pytest.mark.parametrize(("public_sharing", "value"), [(True, "yes"), (False, "no")])
+def test_upload_request_carries_the_public_sharing_header(
+    tmp_path, monkeypatch, public_sharing, value
+):
+    from aqt import donation_upload
+
+    created = {}
+
+    class Upload:
+        def __init__(self, path, broker, headers, limit):
+            created["headers"] = headers
+
+    monkeypatch.setattr(donation_upload, "CampaignUpload", Upload)
+    transfer._upload(tmp_path / "collection.colpkg", "id", public_sharing)
+
+    assert created["headers"]["X-Campaign-Public-Sharing"] == value
+    # Sent whether the box is ticked or not.
+    assert created["headers"]["X-Campaign-Consent-Text"] == CONSENT_V4
+
+
+CAMPAIGN_ID = "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d"
+
+
+def show_invitation(app, mw, inspect):
+    "Opens the invitation, runs `inspect(dialog)`, then closes with Later."
+
+    def answer():
+        dialog = app.activeModalWidget()
+        inspect(dialog)
+        next(b for b in dialog.buttons.buttons() if b.text() == "Later").click()
+
+    QTimer.singleShot(0, answer)
+    campaign._invite(mw, campaign.Campaign(REQUEST_URL, None))
+
+
+@pytest.fixture
+def invitation_mw(tmp_path, monkeypatch):
+    monkeypatch.setenv("QT_QPA_PLATFORM", "offscreen")
+    app = QApplication.instance() or QApplication([])
+    mw = QWidget()
+    col = Collection(str(tmp_path / "id.anki2"))
+    mw.col = col
+    mw.pm = SimpleNamespace(profile={}, save=Mock())
+    use_tr(monkeypatch, col)
+    yield app, mw
+    col.close()
+    mw.close()
+
+
+def test_invitation_shows_an_existing_campaign_id_under_the_public_help(invitation_mw):
+    app, mw = invitation_mw
+    mw.col.set_config(campaign.COLLECTION_ID, CAMPAIGN_ID)
+    seen = {}
+
+    def inspect(dialog):
+        layout = dialog.content
+        order = [layout.itemAt(i).widget() for i in range(layout.count())]
+        row = dialog.findChild(QWidget, "campaignId")
+        public = dialog.findChild(campaign.QCheckBox, "campaignPublicSharing")
+        # Directly under the public-sharing checkbox and its help.
+        assert order.index(row) == order.index(public) + 2
+        value = row.findChild(QLabel, "campaignIdValue")
+        seen["text"] = value.text()
+        seen["format"] = value.textFormat()
+        seen["flags"] = value.textInteractionFlags()
+        seen["help"] = row.findChild(QLabel, "campaignIdHelp").text()
+        seen["button"] = row.findChild(QPushButton, "campaignIdCopy").text()
+
+    show_invitation(app, mw, inspect)
+    tr = mw.col.tr
+    assert seen["text"] == tr.qt_misc_campaign_id(id=CAMPAIGN_ID)
+    assert CAMPAIGN_ID in seen["text"]
+    assert seen["format"] == campaign.Qt.TextFormat.PlainText
+    assert (
+        seen["flags"] & campaign.Qt.TextInteractionFlag.TextSelectableByMouse
+    ) == campaign.Qt.TextInteractionFlag.TextSelectableByMouse
+    assert seen["help"] == tr.qt_misc_campaign_id_help()
+    assert seen["button"] == tr.qt_misc_campaign_id_copy()
+
+
+@pytest.mark.parametrize("stored", [None, "", "not-a-uuid", 7])
+def test_invitation_hides_the_campaign_id_without_creating_one(invitation_mw, stored):
+    app, mw = invitation_mw
+    if stored is not None:
+        mw.col.set_config(campaign.COLLECTION_ID, stored)
+    rows = []
+
+    show_invitation(
+        app, mw, lambda dialog: rows.extend(dialog.findChildren(QWidget, "campaignId"))
+    )
+
+    assert rows == []
+    # Showing the dialog must not create or repair the ID.
+    assert mw.col.get_config(campaign.COLLECTION_ID, None) == stored
+
+
+def test_showing_the_campaign_id_leaves_the_collection_unchanged(invitation_mw):
+    app, mw = invitation_mw
+    mw.col.set_config(campaign.COLLECTION_ID, CAMPAIGN_ID)
+    mtime = mw.col.db.scalar("select mod from col")
+    config = mw.col.db.scalar("select count(*) from config")
+
+    show_invitation(app, mw, lambda dialog: None)
+
+    assert mw.col.get_config(campaign.COLLECTION_ID) == CAMPAIGN_ID
+    assert mw.col.db.scalar("select mod from col") == mtime
+    assert mw.col.db.scalar("select count(*) from config") == config
+
+
+def test_copy_button_puts_only_the_campaign_id_on_the_clipboard(invitation_mw):
+    app, mw = invitation_mw
+    mw.col.set_config(campaign.COLLECTION_ID, CAMPAIGN_ID)
+    app.clipboard().setText("before")
+
+    def inspect(dialog):
+        dialog.findChild(QPushButton, "campaignIdCopy").click()
+
+    show_invitation(app, mw, inspect)
+
+    assert app.clipboard().text() == CAMPAIGN_ID
+
+
+@pytest.mark.parametrize(
+    ("monthly", "stored", "shown"),
+    [
+        (True, CAMPAIGN_ID, True),
+        (True, None, False),
+        (False, CAMPAIGN_ID, False),
+    ],
+)
+def test_preferences_show_the_campaign_id_only_for_monthly_donors_with_one(
+    invitation_mw, monthly, stored, shown
+):
+    app, mw = invitation_mw
+    if stored:
+        mw.col.set_config(campaign.COLLECTION_ID, stored)
+    mw.pm.profile[campaign.AUTO_UPLOAD] = monthly or None
+    layout = QVBoxLayout()
+    prefs = SimpleNamespace(
+        prof=mw.pm.profile,
+        mw=mw,
+        form=SimpleNamespace(
+            campaign_monthly=campaign.QCheckBox(),
+            campaign_public=campaign.QCheckBox(),
+            campaign_public_help=QLabel(),
+            campaign_id_layout=layout,
+        ),
+        setup_network=Mock(),
+        update_network=Mock(),
+    )
+
+    Preferences.setup_profile(prefs)
+
+    assert layout.count() == int(shown)
+    if shown:
+        row = layout.itemAt(0).widget()
+        assert row.findChild(QLabel, "campaignIdValue").text() == (
+            mw.col.tr.qt_misc_campaign_id(id=CAMPAIGN_ID)
+        )
+        row.findChild(QPushButton, "campaignIdCopy").click()
+        assert app.clipboard().text() == CAMPAIGN_ID
+    assert mw.col.get_config(campaign.COLLECTION_ID, None) == stored
+
+
+def open_sharing(scheduled):
+    dialog = campaign.SharingDialog(scheduled.mw, scheduled.mw)
+    dialog.show()
+    scheduled.app.processEvents()
+    return dialog
+
+
+def save_sharing_dialog(dialog):
+    next(
+        b
+        for b in dialog.findChildren(campaign.QPushButton)
+        if b.text() == "Save preferences"
+    ).click()
+
+
+def test_changed_sharing_selection_resets_the_upload_checkpoint(scheduled):
+    from aqt.qt import Qt
+
+    newest = scheduled.col.db.scalar("select max(id) from revlog")
+    scheduled.profile[transfer.LAST_REVIEW] = newest
+    save_sharing_dialog(open_sharing(scheduled))
+    assert scheduled.profile[transfer.LAST_REVIEW] == newest
+    campaign.check_campaign(scheduled.mw)
+    assert not scheduled.exports
+
+    # Newly shared history can be older than the last uploaded review.
+    scheduled.profile[campaign.REMINDER] = 0
+    dialog = open_sharing(scheduled)
+    (basic,) = dialog.types.findItems("Basic", Qt.MatchFlag.MatchExactly)
+    basic.setCheckState(Qt.CheckState.Unchecked)
+    save_sharing_dialog(dialog)
+    assert transfer.LAST_REVIEW not in scheduled.profile
+    campaign.check_campaign(scheduled.mw)
+    assert len(scheduled.exports) == len(scheduled.uploads) == 1
+    assert scheduled.profile[transfer.LAST_REVIEW] == newest
+
+
+def test_selection_changed_during_upload_leaves_the_checkpoint_unset(scheduled):
+    from aqt.qt import Qt
+
+    scheduled.profile[transfer.LAST_REVIEW] = 1
+    scheduled.result = None
+    campaign.check_campaign(scheduled.mw)
+    (upload,) = scheduled.uploads
+    dialog = open_sharing(scheduled)
+    (deck,) = dialog.decks.findItems("Default", Qt.MatchFlag.MatchExactly)
+    deck.setCheckState(Qt.CheckState.Unchecked)
+    save_sharing_dialog(dialog)
+    upload.finish(True)
+    assert not transfer.busy()
+    scheduled.tip.assert_called_once()
+    assert transfer.LAST_REVIEW not in scheduled.profile
+
+
+@pytest.mark.parametrize("blocked_by", ["review", "disabled"])
+def test_due_scheduled_upload_waits_for_the_deck_browser(
+    scheduled, blocked_by, monkeypatch
+):
+    from aqt import gui_hooks
+
+    hooks = list(gui_hooks.state_did_change._hooks)
+    # A failed assertion must not leave the waiting hook for later tests.
+    monkeypatch.setattr(gui_hooks.state_did_change, "_hooks", list(hooks))
+    if blocked_by == "review":
+        scheduled.mw.state = "review"
+    else:
+        scheduled.mw.setEnabled(False)
+    campaign.check_campaign(scheduled.mw)
+    assert not scheduled.exports
+    gui_hooks.state_did_change("overview", "deckBrowser")
+    assert not scheduled.exports
+
+    scheduled.mw.state = "deckBrowser"
+    scheduled.mw.setEnabled(True)
+    gui_hooks.state_did_change("deckBrowser", "overview")
+    assert len(scheduled.exports) == len(scheduled.uploads) == 1
+    assert gui_hooks.state_did_change._hooks == hooks
+    gui_hooks.state_did_change("deckBrowser", "overview")
+    assert len(scheduled.exports) == 1
+
+
+def test_invitation_outside_the_deck_browser_waits_for_the_next_startup(
+    scheduled, monkeypatch
+):
+    from aqt import gui_hooks
+
+    invite = Mock()
+    monkeypatch.setattr(campaign, "_invite", invite)
+    scheduled.profile.pop(campaign.AUTO_UPLOAD)
+    hooks = list(gui_hooks.state_did_change._hooks)
+    monkeypatch.setattr(gui_hooks.state_did_change, "_hooks", list(hooks))
+    scheduled.mw.state = "review"
+    campaign.check_campaign(scheduled.mw)
+    assert gui_hooks.state_did_change._hooks == hooks
+    invite.assert_not_called()
+
+
+@pytest.mark.parametrize("ignored", [True, False])
+def test_campaign_requests_ignore_netrc_logins_after_redirects(
+    tmp_path, monkeypatch, ignored
+):
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+    from threading import Thread
+
+    from anki.httpclient import HttpClient
+
+    monkeypatch.setenv("no_proxy", "*")
+    netrc = tmp_path / "netrc"
+    netrc.write_text(
+        "machine 127.0.0.1 login donor password private-netrc-8672\n"
+        "machine localhost login donor password private-netrc-8672\n"
+    )
+    netrc.chmod(0o600)
+    monkeypatch.setenv("NETRC", str(netrc))
+    seen = []
+
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, *args):
+            pass
+
+        def do_GET(self):
+            seen.append((self.path, self.headers.get("Authorization")))
+            if self.path.startswith("/redirect"):
+                self.send_response(302)
+                self.send_header("Location", self.path.split("to=", 1)[1])
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+                return
+            self.send_response(200)
+            self.send_header("Content-Length", "2")
+            self.end_headers()
+            self.wfile.write(b"ok")
+
+    server = HTTPServer(("127.0.0.1", 0), Handler)
+    Thread(target=server.serve_forever, daemon=True).start()
+    port = server.server_port
+    same_host = f"http://127.0.0.1:{port}/page"
+    other_host = f"http://localhost:{port}/page"
+    try:
+        with HttpClient() as client:
+            if ignored:
+                campaign.ignore_netrc(client.session)
+            get = client.session.get
+            get(f"http://127.0.0.1:{port}/redirect?to={same_host}").raise_for_status()
+            bearer = {"Authorization": "Bearer token"}
+            get(f"http://127.0.0.1:{port}/redirect?to={same_host}", headers=bearer)
+            get(f"http://127.0.0.1:{port}/redirect?to={other_host}", headers=bearer)
+    finally:
+        server.shutdown()
+        server.server_close()
+    if not ignored:
+        # The netrc file applies when nothing ignores it.
+        assert seen[0][1] is not None and seen[0][1].startswith("Basic ")
+        return
+    assert [auth for _, auth in seen] == [
+        None,
+        None,
+        "Bearer token",
+        "Bearer token",
+        "Bearer token",
+        # Requests still strips credentials sent to another host.
+        None,
+    ]
