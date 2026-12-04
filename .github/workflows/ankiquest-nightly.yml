@@ -1,0 +1,83 @@
+# Desktop installers of AnkiQuest-Anki (RWKV and FSRS-7) from master, every
+# night, published as the rolling `anki-nightly` pre-release. The build is
+# upstream's release workflow, called unsigned: the same installers, platforms
+# and steps as an Anki release. A night without a new master commit builds
+# nothing.
+name: AnkiQuest nightly
+
+on:
+  schedule:
+    - cron: "17 3 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: false
+
+env:
+  TAG: anki-nightly
+
+jobs:
+  # The scheduled run builds only when the nightly is behind master.
+  changes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      build: ${{ steps.check.outputs.build }}
+    steps:
+      - id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT: ${{ github.event_name }}
+        run: |
+          built=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG" --jq .object.sha 2>/dev/null || true)
+          if [ "$EVENT" = "schedule" ] && [ "$built" = "$GITHUB_SHA" ]; then
+            echo "The nightly already has $GITHUB_SHA."
+            echo "build=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "build=true" >> "$GITHUB_OUTPUT"
+          fi
+
+  # Unsigned: no secrets and no release environment. A called workflow can
+  # only narrow the caller's token, so these are the most any job of
+  # release.yml asks for. Its build jobs run with its top-level
+  # contents: read and actions: read; the jobs that need more (draft
+  # release, PyPI) are skipped because their inputs are false.
+  build:
+    needs: changes
+    if: needs.changes.outputs.build == 'true'
+    uses: ./.github/workflows/release.yml
+    permissions:
+      contents: write
+      actions: read
+      id-token: write
+    with:
+      version: nightly
+      sign: false
+      draft-release: false
+      publish-testpypi: false
+      publish-pypi: false
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: write # moves the anki-nightly tag and replaces its assets
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: installer-*
+          path: dist
+          merge-multiple: true
+
+      - name: Publish nightly
+        uses: AnkiQuest/Dev/.github/actions/nightly-release@master
+        with:
+          tag: anki-nightly
+          title: AnkiQuest-Anki nightly
+          notes: "Unsigned desktop installers of AnkiQuest-Anki (RWKV and FSRS-7), built from ${{ github.sha }}. Untested. They install over Anki and use the same profile folder; back up your collection first."
+          files: dist/*
