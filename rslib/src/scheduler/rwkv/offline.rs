@@ -1335,31 +1335,7 @@ impl Collection {
                 // not an Instant deck: scores left from another deck must not order it
                 return col.set_rwkv_review_queue_score_entries(deck_id, HashMap::new());
             };
-            let started = Instant::now();
-            col.rwkv_offline_sync_history(runtime)?;
-            let synced = started.elapsed().as_millis() as u64;
-            // A subdeck shares the scores of the top-most Instant deck above it
-            // (the deck list's scope), cut to its own tree: scoring it as a scope
-            // of its own scored those cards again (9,881 cards: 2.1 s on a Tab
-            // S7+, seconds after the deck list had scored them).
-            let scope = col
-                .rwkv_offline_shared_scope(&deck)?
-                .unwrap_or_else(|| deck.clone());
-            let mut cards =
-                col.rwkv_offline_scope_scores(runtime, &scope, QUEUE_SCORE_MAX_AGE_SECS, true)?;
-            if scope.id != deck.id {
-                let tree = col.rwkv_offline_deck_tree_ids(&deck)?;
-                cards.retain(|card| tree.contains(&card.deck_id));
-            }
-            let scored = started.elapsed().as_millis() as u64;
-            let entries = col.rwkv_offline_score_entries(&deck, &cards)?;
-            tracing::info!(
-                synced,
-                scored,
-                ms = started.elapsed().as_millis() as u64,
-                cards = cards.len(),
-                "RWKV queue scores"
-            );
+            let entries = col.offline_queue_scores(runtime, &deck)?;
             col.set_rwkv_review_queue_score_entries(deck_id, entries)
         });
         if !scored {
@@ -1367,6 +1343,51 @@ impl Collection {
             // card answered since then would keep its old, low score.
             let _ = self.set_rwkv_review_queue_score_entries(deck_id, HashMap::new());
         }
+    }
+
+    /// The preview owns these scores. Installing them in the reviewer would
+    /// discard its active queue and progress through the new/review mix.
+    pub(crate) fn offline_preview_scores(
+        &mut self,
+        deck: &Deck,
+    ) -> Option<HashMap<CardId, RwkvReviewQueueScoreEntry>> {
+        let mut entries = None;
+        self.with_rwkv_offline_runtime("session preview", |col, runtime| {
+            entries = Some(col.offline_queue_scores(runtime, deck)?);
+            Ok(())
+        });
+        entries.filter(|scores| !scores.is_empty())
+    }
+
+    fn offline_queue_scores(
+        &mut self,
+        runtime: &mut RwkvOfflineRuntime,
+        deck: &Deck,
+    ) -> Result<HashMap<CardId, RwkvReviewQueueScoreEntry>> {
+        let started = Instant::now();
+        self.rwkv_offline_sync_history(runtime)?;
+        let synced = started.elapsed().as_millis() as u64;
+        // The deck list may already have scored the top-most Instant deck.
+        // Share its results and limit the returned cards to the requested tree.
+        let scope = self
+            .rwkv_offline_shared_scope(deck)?
+            .unwrap_or_else(|| deck.clone());
+        let mut cards =
+            self.rwkv_offline_scope_scores(runtime, &scope, QUEUE_SCORE_MAX_AGE_SECS, true)?;
+        if scope.id != deck.id {
+            let tree = self.rwkv_offline_deck_tree_ids(deck)?;
+            cards.retain(|card| tree.contains(&card.deck_id));
+        }
+        let scored = started.elapsed().as_millis() as u64;
+        let entries = self.rwkv_offline_score_entries(deck, &cards)?;
+        tracing::info!(
+            synced,
+            scored,
+            ms = started.elapsed().as_millis() as u64,
+            cards = cards.len(),
+            "RWKV queue scores"
+        );
+        Ok(entries)
     }
 
     /// Called after `card_id` was answered (`mod_before` is the collection's

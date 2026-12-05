@@ -4,11 +4,14 @@
 mod burying;
 mod gathering;
 pub(crate) mod intersperser;
+mod preview;
 pub(crate) mod sized_chain;
 mod sorting;
 
 #[cfg(test)]
 mod benchmark;
+#[cfg(test)]
+mod suspended_tests;
 
 use std::collections::HashMap;
 use std::collections::HashSet;
@@ -18,6 +21,7 @@ use std::sync::Arc;
 use intersperser::Intersperser;
 use sized_chain::SizedChain;
 
+use self::preview::PreviewTrace;
 use super::BuryMode;
 use super::CardQueues;
 use super::Counts;
@@ -33,10 +37,14 @@ use crate::deckconfig::NewCardGatherPriority;
 use crate::deckconfig::NewCardSortOrder;
 use crate::deckconfig::ReviewCardOrder;
 use crate::deckconfig::ReviewMix;
+use crate::deckconfig::SuspendedCardOrder;
+use crate::decks::limits::LimitKind;
 use crate::decks::limits::LimitTreeMap;
 use crate::prelude::*;
 use crate::scheduler::states::load_balancer::LoadBalancer;
 use crate::scheduler::timing::SchedTimingToday;
+use crate::storage::card::learnable::learnable_suspended_filter;
+use crate::storage::SqliteStorage;
 
 /// Temporary holder for review cards that will be built into a queue.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -117,6 +125,7 @@ pub(crate) struct NewCard {
     pub original_deck_id: DeckId,
     pub template_index: u32,
     pub hash: u64,
+    pub suspended: bool,
 }
 
 impl From<DueCard> for MainQueueEntry {
@@ -157,6 +166,8 @@ impl From<DueCard> for LearningQueueEntry {
 pub(super) struct QueueSortOptions {
     pub(super) new_order: NewCardSortOrder,
     pub(super) new_gather_priority: NewCardGatherPriority,
+    pub(super) new_gather_field: String,
+    pub(super) suspended_card_order: SuspendedCardOrder,
     pub(super) review_order: ReviewCardOrder,
     pub(super) day_learn_mix: ReviewMix,
     pub(super) intraday_learn_mix: ReviewMix,
@@ -166,11 +177,13 @@ pub(super) struct QueueSortOptions {
     pub(super) rwkv_review_instant_order_enabled: bool,
     pub(super) rwkv_review_min_intervening_reviews: u32,
     pub(super) rwkv_review_min_elapsed_secs: u32,
+    pub(super) rwkv_review_new_cards_ignore_minimum_reviews: bool,
 }
 
 #[derive(Debug)]
 pub(super) struct QueueBuilder {
     pub(super) new: Vec<NewCard>,
+    gathers_suspended_cards: bool,
     pub(super) review: Vec<DueCard>,
     pub(super) learning: Vec<DueCard>,
     pub(super) day_learning: Vec<DueCard>,
@@ -178,9 +191,12 @@ pub(super) struct QueueBuilder {
     r_sorted_intraday_learning: Vec<DueCard>,
     pinned_card_id: Option<CardId>,
     deferred_rwkv_reviews: HashMap<CardId, DeferredRwkvReview>,
+    /// Reviews queued only to reach the RWKV-Instant daily minimum.
+    minimum_review_ids: HashSet<CardId>,
     new_review_mix_progress: NewReviewMixProgress,
     limits: LimitTreeMap,
     load_balancer: Option<LoadBalancer>,
+    preview: Option<PreviewTrace>,
     context: Context,
 }
 
@@ -202,16 +218,43 @@ struct Context {
 
 impl QueueBuilder {
     pub(super) fn new(col: &mut Collection, deck_id: DeckId) -> Result<Self> {
+        Self::with_options(col, deck_id, None)
+    }
+
+    fn with_options(
+        col: &mut Collection,
+        deck_id: DeckId,
+        draft: Option<&crate::deckconfig::UpdateDeckConfigsRequest>,
+    ) -> Result<Self> {
         let timing = col.timing_for_timestamp(TimestampSecs::now())?;
-        let new_cards_ignore_review_limit = col.get_config_bool(BoolKey::NewCardsIgnoreReviewLimit);
-        let apply_all_parent_limits = col.get_config_bool(BoolKey::ApplyAllParentLimits);
-        let config_map = col.storage.get_deck_config_map()?;
-        let root_deck = col.storage.get_deck(deck_id)?.or_not_found(deck_id)?;
+        let new_cards_ignore_review_limit = draft.map_or_else(
+            || col.get_config_bool(BoolKey::NewCardsIgnoreReviewLimit),
+            |d| d.new_cards_ignore_review_limit,
+        );
+        let apply_all_parent_limits = draft.map_or_else(
+            || col.get_config_bool(BoolKey::ApplyAllParentLimits),
+            |d| d.apply_all_parent_limits,
+        );
+        let mut config_map = col.storage.get_deck_config_map()?;
+        let mut deck_map = col.storage.get_decks_map()?;
+        let mut root_deck = deck_map.get(&deck_id).cloned().or_not_found(deck_id)?;
         let mut decks = col.storage.child_decks(&root_deck)?;
         decks.insert(0, root_deck.clone());
         if apply_all_parent_limits {
             for parent in col.storage.parent_decks(&root_deck)? {
                 decks.insert(0, parent);
+            }
+        }
+        if let Some(draft) = draft {
+            preview::apply_draft(
+                draft,
+                &mut config_map,
+                &root_deck,
+                &mut deck_map,
+                timing.days_elapsed,
+            )?;
+            for deck in std::iter::once(&mut root_deck).chain(&mut decks) {
+                deck.clone_from(deck_map.get(&deck.id).or_not_found(deck.id)?);
             }
         }
         let mut limits = LimitTreeMap::build(
@@ -275,10 +318,8 @@ impl QueueBuilder {
         } else {
             None
         };
-        let deck_map = col.storage.get_decks_map()?;
-
-        let load_balancer = col
-            .get_config_bool(BoolKey::LoadBalancerEnabled)
+        // A preview never assigns a new due date.
+        let load_balancer = (draft.is_none() && col.get_config_bool(BoolKey::LoadBalancerEnabled))
             .then(|| {
                 let did_to_dcid = deck_map
                     .values()
@@ -296,6 +337,7 @@ impl QueueBuilder {
 
         Ok(QueueBuilder {
             new: Vec::new(),
+            gathers_suspended_cards: false,
             review: Vec::new(),
             learning: Vec::new(),
             day_learning: Vec::new(),
@@ -303,9 +345,11 @@ impl QueueBuilder {
             r_sorted_intraday_learning: Vec::new(),
             pinned_card_id: None,
             deferred_rwkv_reviews: HashMap::new(),
+            minimum_review_ids: HashSet::new(),
             new_review_mix_progress,
             limits,
             load_balancer,
+            preview: draft.map(|_| PreviewTrace::default()),
             context: Context {
                 timing,
                 config_map,
@@ -313,9 +357,11 @@ impl QueueBuilder {
                 sort_options,
                 seen_note_ids: HashMap::new(),
                 deck_map,
-                fsrs: col.get_config_bool(BoolKey::Fsrs),
-                fsrs_short_term_with_steps: col
-                    .get_config_bool(BoolKey::FsrsShortTermWithStepsEnabled),
+                fsrs: draft.map_or_else(|| col.get_config_bool(BoolKey::Fsrs), |d| d.fsrs),
+                fsrs_short_term_with_steps: draft.map_or_else(
+                    || col.get_config_bool(BoolKey::FsrsShortTermWithStepsEnabled),
+                    |d| d.fsrs_short_term_with_steps_enabled,
+                ),
                 rwkv_review_queue_scores,
                 reviewed_today_card_ids,
                 same_day_reviews_may_ignore_limit,
@@ -323,7 +369,7 @@ impl QueueBuilder {
         })
     }
 
-    fn pin_current_card(&mut self, card: &Card) -> Result<()> {
+    fn pin_current_card(&mut self, storage: &SqliteStorage, card: &Card) -> Result<()> {
         require!(
             self.pinned_card_id.is_none(),
             "a queue can only preserve one current card"
@@ -331,7 +377,24 @@ impl QueueBuilder {
 
         let current_deck_id = card.deck_id;
         let original_deck_id = card.original_deck_id;
-        match card.queue {
+        let gather_queue = if card.queue == CardQueue::Suspended {
+            let filter = learnable_suspended_filter(
+                std::iter::once(current_deck_id),
+                &self.context.deck_map,
+                &self.context.config_map,
+                self.context.timing,
+            )
+            .or_invalid("current card is not eligible for the review queue")?;
+            // Editing a note can make the displayed card ineligible without
+            // changing the card's own modification time.
+            if !storage.have_learnable_suspended_cards(&format!("id = {} and {filter}", card.id))? {
+                return Ok(());
+            }
+            CardQueue::New
+        } else {
+            card.queue
+        };
+        match gather_queue {
             CardQueue::New => {
                 let card = NewCard {
                     id: card.id,
@@ -341,6 +404,7 @@ impl QueueBuilder {
                     original_deck_id,
                     template_index: card.template_idx as u32,
                     hash: 0,
+                    suspended: card.queue == CardQueue::Suspended,
                 };
                 require!(self.add_new_card(card), "current new card was buried");
                 self.limits.reserve_new_card(current_deck_id)?;
@@ -420,8 +484,42 @@ impl QueueBuilder {
         self.pinned_card_id == Some(card_id)
     }
 
+    /// Reviews the selected deck's daily limit still allows beyond the queued
+    /// cards, for RWKV-Instant queues. Filtered decks have no deck config, so
+    /// their default sort options never use RWKV-Instant. The selected deck's
+    /// limits are already capped by its parents when they apply. None when
+    /// the daily review limit is effectively unlimited (>= 9999).
+    fn rwkv_review_headroom(&self) -> Option<u32> {
+        let deck_id = self.context.root_deck.id;
+        if !self.context.uses_rwkv_review_order()
+            || self.limits.review_limit_unlimited(deck_id).unwrap_or(true)
+        {
+            return None;
+        }
+        let remaining = self
+            .limits
+            .remaining_limit(deck_id, LimitKind::Review)
+            .ok()?;
+        // Gathering new cards only lowers the new limit, but answering them
+        // will use review slots. A pinned new card has already reserved one.
+        // When new cards ignore minimum reviews, gathering reserves a review
+        // slot for every new card, so they are already subtracted.
+        let new_cards_using_review_slots = if self.limits.new_cards_count_toward_review_limit()
+            && !self.context.sort_options.new_cards_ignore_minimum_reviews()
+        {
+            self.new
+                .iter()
+                .filter(|card| !self.card_is_pinned(card.id))
+                .count() as u32
+        } else {
+            0
+        };
+        Some(remaining.saturating_sub(new_cards_using_review_slots))
+    }
+
     pub(super) fn build(mut self, learn_ahead_secs: i64) -> CardQueues {
         self.sort_new();
+        let rwkv_review_headroom = self.rwkv_review_headroom();
 
         let rwkv_learning_repeat_guards = self
             .context
@@ -467,6 +565,17 @@ impl QueueBuilder {
         };
         let new_count = self.new.len();
 
+        // Reviews pulled only to reach the daily minimum follow the new cards
+        // when new cards ignore the minimum.
+        let (reviews, minimum_reviews): (Vec<_>, Vec<_>) =
+            if self.context.sort_options.new_cards_ignore_minimum_reviews() {
+                self.review
+                    .into_iter()
+                    .partition(|card| !self.minimum_review_ids.contains(&card.id))
+            } else {
+                (self.review, Vec::new())
+            };
+
         // merge due non-new and new cards into main
         let with_interday_learn = if shared_r_sort {
             merge_day_learning(
@@ -476,7 +585,7 @@ impl QueueBuilder {
             )
         } else {
             merge_day_learning(
-                self.review,
+                reviews,
                 self.day_learning,
                 self.context.sort_options.day_learn_mix,
             )
@@ -497,6 +606,9 @@ impl QueueBuilder {
             reviews_done.max(0) as usize,
             new_done.max(0) as usize,
             self.new_review_mix_progress,
+        );
+        let main_iter: Box<dyn ExactSizeIterator<Item = MainQueueEntry>> = Box::new(
+            SizedChain::new(main_iter, minimum_reviews.into_iter().map(Into::into)),
         );
         let main_iter: Box<dyn ExactSizeIterator<Item = MainQueueEntry>> =
             match self.context.sort_options.intraday_learn_mix {
@@ -535,7 +647,15 @@ impl QueueBuilder {
             current_learning_cutoff: now,
             shown_top_card: None,
             non_news_sorted_by_retrievability: shared_r_sort,
+            new_cards_depend_on_notes: self.gathers_suspended_cards
+                || matches!(
+                    self.context.sort_options.new_gather_priority,
+                    NewCardGatherPriority::NoteFieldAscending
+                        | NewCardGatherPriority::NoteFieldDescending
+                ),
             deferred_rwkv_reviews: self.deferred_rwkv_reviews,
+            rwkv_review_headroom,
+            next_review_step_due: None,
             rwkv_learning_repeat_guards,
             blocked_rwkv_learning_cards: HashSet::new(),
             new_review_mix_progress: self.new_review_mix_progress,
@@ -574,6 +694,12 @@ impl QueueSortOptions {
         self.rwkv_review_instant_order_enabled
     }
 
+    /// New cards are gathered and shown before reviews pulled only to reach
+    /// the daily minimum.
+    fn new_cards_ignore_minimum_reviews(&self) -> bool {
+        self.uses_rwkv_review_order() && self.rwkv_review_new_cards_ignore_minimum_reviews
+    }
+
     fn uses_rwkv_retrievability_scores(&self) -> bool {
         self.uses_rwkv_review_order()
             || matches!(
@@ -604,6 +730,8 @@ fn sort_options(deck: &Deck, config_map: &HashMap<DeckConfigId, DeckConfig>) -> 
         .map(|config| QueueSortOptions {
             new_order: config.inner.new_card_sort_order(),
             new_gather_priority: config.inner.new_card_gather_priority(),
+            new_gather_field: config.inner.new_card_gather_field.clone(),
+            suspended_card_order: config.inner.suspended_card_order(),
             review_order: config.inner.review_order(),
             day_learn_mix: config.inner.interday_learning_mix(),
             intraday_learn_mix: config.intraday_learning_mix(),
@@ -613,6 +741,9 @@ fn sort_options(deck: &Deck, config_map: &HashMap<DeckConfigId, DeckConfig>) -> 
             rwkv_review_instant_order_enabled: config.inner.rwkv_review_instant_order_enabled,
             rwkv_review_min_intervening_reviews: config.inner.rwkv_review_min_intervening_reviews,
             rwkv_review_min_elapsed_secs: config.inner.rwkv_review_min_elapsed_secs,
+            rwkv_review_new_cards_ignore_minimum_reviews: config
+                .inner
+                .rwkv_review_new_cards_ignore_minimum_reviews,
         })
         .unwrap_or_else(|| {
             // filtered decks do not space siblings
@@ -703,15 +834,20 @@ impl Collection {
         });
 
         if let Some(card) = current_card {
-            queues.pin_current_card(card)?;
+            queues.pin_current_card(&self.storage, card)?;
         }
         let prepared = std::time::Instant::now();
         queues.gather_cards(self)?;
         let gathered = std::time::Instant::now();
 
+        let next_review_step_due = self
+            .storage
+            .next_review_step_in_active_decks(queues.context.timing.now)?;
+        let pinned = queues.pinned_card_id;
         let mut queues = queues.build(self.learn_ahead_secs() as i64);
-        if let Some(card) = current_card {
-            queues.preserve_current_card(card.id)?;
+        queues.next_review_step_due = next_review_step_due;
+        if let Some(card_id) = pinned {
+            queues.preserve_current_card(card_id)?;
         }
 
         tracing::debug!(
@@ -743,6 +879,7 @@ mod test {
     use crate::deckconfig::FsrsVersion;
     use crate::revlog::RevlogEntry;
     use crate::revlog::RevlogReviewKind;
+    use crate::scheduler::queue::RwkvReviewPotential;
     use crate::search::SortMode;
 
     impl Collection {
@@ -2175,6 +2312,64 @@ mod test {
     }
 
     #[test]
+    fn intraday_learning_only_includes_sorted_due_cards_and_learn_ahead() -> Result<()> {
+        use anki_proto::scheduler::GetQueuedCardsRequest;
+
+        use crate::services::SchedulerService;
+
+        let mut col = Collection::new();
+        col.set_config_bool(BoolKey::Fsrs, true, true)?;
+        let mut deck = col.get_or_create_normal_deck("Default")?;
+        col.set_deck_review_order(&mut deck, ReviewCardOrder::RetrievabilityAscending);
+        let timing = col.timing_today()?;
+        let now = timing.now.0 as i32;
+        let today = timing.days_elapsed as i32;
+        let mut add = |queue, ctype, due| {
+            add_memory_state_card(&mut col, deck.id, queue, ctype, due, 86_400, 30.0)
+        };
+        let due = add(CardQueue::Learn, CardType::Relearn, now - 60)?;
+        let ahead = add(CardQueue::Learn, CardType::Learn, now + 60)?;
+        add(CardQueue::Learn, CardType::Learn, now + 600)?;
+        add(CardQueue::DayLearn, CardType::Learn, today)?;
+        add(CardQueue::Review, CardType::Review, today)?;
+        CardAdder::new().deck(deck.id).add(&mut col);
+
+        let mut builder = QueueBuilder::new(&mut col, deck.id)?;
+        col.storage.update_active_decks(&deck)?;
+        // Keep the future cards in today's queue even when run near rollover.
+        builder.context.timing.next_day_at = timing.now.adding_secs(86_400);
+        builder.gather_cards(&mut col)?;
+        col.state.card_queues = Some(builder.build(120));
+        for skip_scheduling_states in [false, true] {
+            let queued = SchedulerService::get_queued_cards(
+                &mut col,
+                GetQueuedCardsRequest {
+                    fetch_limit: 1,
+                    intraday_learning_only: true,
+                    skip_scheduling_states,
+                },
+            )?;
+            let cards: Vec<_> = queued
+                .cards
+                .iter()
+                .map(|entry| (entry.card.as_ref().unwrap().id, entry.states.is_some()))
+                .collect();
+            assert_eq!(
+                cards,
+                [
+                    (due.0, !skip_scheduling_states),
+                    (ahead.0, !skip_scheduling_states)
+                ]
+            );
+            assert_eq!(
+                [queued.new_count, queued.learning_count, queued.review_count],
+                [1, 3, 1]
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
     fn fsrs_learn_ahead_refreshes_empty_queue_counts() -> Result<()> {
         for order in [
             ReviewCardOrder::RetrievabilityAscending,
@@ -3201,6 +3396,236 @@ mod test {
         Ok(())
     }
 
+    fn add_rwkv_scored_review_cards(
+        col: &mut Collection,
+        deck_id: DeckId,
+        scores: &[f32],
+    ) -> Result<Vec<CardId>> {
+        let timing = col.timing_today()?;
+        let mut card_ids = Vec::new();
+        for _ in scores {
+            card_ids.push(add_memory_state_card(
+                col,
+                deck_id,
+                CardQueue::Review,
+                CardType::Review,
+                timing.days_elapsed as i32,
+                2 * 86_400,
+                30.0,
+            )?);
+        }
+        col.set_rwkv_review_queue_scores(
+            deck_id,
+            card_ids
+                .iter()
+                .copied()
+                .zip(scores.iter().copied())
+                .collect(),
+        )?;
+        Ok(card_ids)
+    }
+
+    #[test]
+    fn rwkv_review_potential_reports_daily_limit_left_after_queued_and_studied_cards() -> Result<()>
+    {
+        // With "new cards ignore minimum reviews", gathering already reserves
+        // the new card's review slot; it must not be subtracted twice.
+        for new_cards_ignore_minimum_reviews in [false, true] {
+            let mut col = Collection::new();
+            let mut deck = col.get_or_create_normal_deck("Default")?;
+            col.set_deck_rwkv_review_order_with_desired_retention(
+                &mut deck,
+                ReviewCardOrder::RetrievabilityAscending,
+                0.75,
+            );
+            col.set_deck_review_limit(deck.id, 10);
+            let mut config = col
+                .get_deck_config(deck.config_id().unwrap(), false)?
+                .unwrap();
+            config.inner.rwkv_review_new_cards_ignore_minimum_reviews =
+                new_cards_ignore_minimum_reviews;
+            col.add_or_update_deck_config(&mut config)?;
+            deck.common.last_day_studied = col.timing_today()?.days_elapsed;
+            deck.common.review_studied = 2;
+            col.add_or_update_deck(&mut deck)?;
+            let nt = col.get_notetype_by_name("Basic")?.unwrap();
+            let mut new_note = nt.new_note();
+            new_note.set_field(0, "new")?;
+            col.add_note(&mut new_note, deck.id)?;
+            add_rwkv_scored_review_cards(&mut col, deck.id, &[0.20, 0.30, 0.50, 0.95])?;
+
+            let queued = col.get_queued_cards(1, false, true)?;
+
+            assert_eq!((queued.new_count, queued.review_count), (1, 3));
+            // 10 - 2 studied today - 3 queued reviews - 1 queued new card
+            assert_eq!(
+                queued.rwkv_review_potential,
+                Some(RwkvReviewPotential {
+                    headroom: 4,
+                    waiting: 0,
+                }),
+                "new_cards_ignore_minimum_reviews = {new_cards_ignore_minimum_reviews}"
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn rwkv_review_potential_has_no_headroom_when_daily_limit_binds() -> Result<()> {
+        let mut col = Collection::new();
+        let mut deck = col.get_or_create_normal_deck("Default")?;
+        col.set_deck_rwkv_review_order_with_desired_retention(
+            &mut deck,
+            ReviewCardOrder::RetrievabilityAscending,
+            0.75,
+        );
+        col.set_deck_review_limit(deck.id, 2);
+        add_rwkv_scored_review_cards(&mut col, deck.id, &[0.20, 0.30, 0.50])?;
+
+        let queued = col.get_queued_cards(1, false, true)?;
+
+        assert_eq!(queued.review_count, 2);
+        assert_eq!(
+            queued.rwkv_review_potential,
+            Some(RwkvReviewPotential {
+                headroom: 0,
+                waiting: 0,
+            })
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn rwkv_review_potential_is_unset_without_rwkv_instant() -> Result<()> {
+        let mut col = Collection::new();
+        let mut deck = col.get_or_create_normal_deck("Default")?;
+        col.set_deck_review_order(&mut deck, ReviewCardOrder::Day);
+        add_rwkv_scored_review_cards(&mut col, deck.id, &[0.20])?;
+
+        let queued = col.get_queued_cards(1, false, true)?;
+
+        assert_eq!(queued.review_count, 1);
+        assert_eq!(queued.rwkv_review_potential, None);
+        Ok(())
+    }
+
+    #[test]
+    fn rwkv_review_potential_is_unset_when_daily_limit_is_unlimited() -> Result<()> {
+        let mut col = Collection::new();
+        let mut deck = col.get_or_create_normal_deck("Default")?;
+        col.set_deck_rwkv_review_order_with_desired_retention(
+            &mut deck,
+            ReviewCardOrder::RetrievabilityAscending,
+            0.75,
+        );
+        col.set_deck_review_limit(deck.id, 9999);
+        add_rwkv_scored_review_cards(&mut col, deck.id, &[0.20, 0.95])?;
+
+        let queued = col.get_queued_cards(1, false, true)?;
+
+        assert_eq!(queued.review_count, 1);
+        assert_eq!(queued.rwkv_review_potential, None);
+        Ok(())
+    }
+
+    #[test]
+    fn rwkv_review_potential_uses_limited_parent_of_unlimited_deck() -> Result<()> {
+        let mut col = Collection::new();
+        col.set_config_bool(BoolKey::ApplyAllParentLimits, true, false)?;
+        let mut parent = DeckAdder::new("Parent").add(&mut col);
+        let mut child = DeckAdder::new("Parent::Child").add(&mut col);
+        for deck in [&mut parent, &mut child] {
+            col.set_deck_rwkv_review_order_with_desired_retention(
+                deck,
+                ReviewCardOrder::RetrievabilityAscending,
+                0.75,
+            );
+        }
+        col.set_deck_review_limit(parent.id, 10);
+        col.set_deck_review_limit(child.id, 9999);
+        add_rwkv_scored_review_cards(&mut col, child.id, &[0.20, 0.95])?;
+        col.set_current_deck(child.id)?;
+
+        let queued = col.get_queued_cards(1, false, true)?;
+
+        assert_eq!(queued.review_count, 1);
+        assert_eq!(
+            queued.rwkv_review_potential,
+            Some(RwkvReviewPotential {
+                headroom: 9,
+                waiting: 0,
+            })
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn rwkv_review_potential_counts_spacing_held_reviews_as_waiting_up_to_headroom() -> Result<()> {
+        for (review_limit, expected) in [
+            (
+                200,
+                RwkvReviewPotential {
+                    headroom: 199,
+                    waiting: 1,
+                },
+            ),
+            (
+                1,
+                RwkvReviewPotential {
+                    headroom: 0,
+                    waiting: 0,
+                },
+            ),
+        ] {
+            let mut col = Collection::new();
+            let mut deck = col.get_or_create_normal_deck("Default")?;
+            col.set_deck_rwkv_review_order_with_repeat_guards(
+                &mut deck,
+                ReviewCardOrder::RetrievabilityAscending,
+                0.75,
+                2,
+                0,
+            );
+            col.set_deck_review_limit(deck.id, review_limit);
+            let card_ids = add_rwkv_scored_review_cards(&mut col, deck.id, &[0.10, 0.20])?;
+            let held_card_id = card_ids[0];
+            let mut held_card = col.storage.get_card(held_card_id)?.unwrap();
+            held_card.last_review_time = Some(col.timing_today()?.now);
+            col.storage.update_card(&held_card)?;
+            col.set_rwkv_review_queue_score_entries(
+                deck.id,
+                HashMap::from([
+                    (
+                        held_card_id,
+                        RwkvReviewQueueScoreEntry {
+                            retrievability: 0.10,
+                            intervening_reviews: Some(1),
+                            target_retention: None,
+                        },
+                    ),
+                    (
+                        card_ids[1],
+                        RwkvReviewQueueScoreEntry {
+                            retrievability: 0.20,
+                            intervening_reviews: None,
+                            target_retention: None,
+                        },
+                    ),
+                ]),
+            )?;
+
+            let queued = col.get_queued_cards(1, false, true)?;
+
+            assert_eq!(queued.review_count, 1, "limit {review_limit}");
+            assert_eq!(
+                queued.rwkv_review_potential,
+                Some(expected),
+                "limit {review_limit}"
+            );
+        }
+        Ok(())
+    }
+
     #[test]
     fn rwkv_minimum_counts_normally_eligible_reviews() -> Result<()> {
         let mut col = Collection::new();
@@ -3901,7 +4326,7 @@ mod test {
                             HashMap::from([(card_id, 0.20)]),
                         )?;
                         col.set_rwkv_stats_graph_score_entries(
-                            "".into(),
+                            "is:rwkv:due".into(),
                             HashMap::from([(
                                 card_id,
                                 crate::collection::RwkvStatsGraphScoreEntry {
@@ -3912,6 +4337,7 @@ mod test {
                                     curve_due: false,
                                 },
                             )]),
+                            true,
                         )?;
 
                         let expected = if allow_same_day {
@@ -4599,5 +5025,178 @@ mod test {
         CardAdder::new().deck(child.id).add(&mut col);
         col.set_current_deck(child.id).unwrap();
         assert_eq!(col.card_queue_len(), 0);
+    }
+
+    struct MinimumAndNewCards {
+        review_order: ReviewCardOrder,
+        new_mix: ReviewMix,
+        reviews_per_day: u32,
+        minimum: u32,
+        due_reviews: usize,
+        blocked_reviews: usize,
+        new_cards: usize,
+        new_cards_ignore_minimum_reviews: bool,
+    }
+
+    impl MinimumAndNewCards {
+        /// Builds the queue and returns it as letters (D = review RWKV
+        /// considers due, M = review only the daily minimum pulls, N =
+        /// new card) with the queue's [new, learning, review] counts.
+        fn queue(&self) -> Result<(String, [usize; 3])> {
+            let mut col = Collection::new();
+            let mut deck = col.get_or_create_normal_deck("Default")?;
+            col.set_current_deck(deck.id)?;
+            col.set_deck_rwkv_review_order_with_desired_retention(
+                &mut deck,
+                self.review_order,
+                0.75,
+            );
+            let mut config = col
+                .get_deck_config(deck.config_id().unwrap(), false)?
+                .unwrap();
+            config.inner.new_mix = self.new_mix as i32;
+            config.inner.new_per_day = self.new_cards as u32;
+            config.inner.reviews_per_day = self.reviews_per_day;
+            config.inner.rwkv_review_minimum_reviews_per_day = self.minimum;
+            config.inner.rwkv_review_new_cards_ignore_minimum_reviews =
+                self.new_cards_ignore_minimum_reviews;
+            col.add_or_update_deck_config(&mut config)?;
+
+            let timing = col.timing_today()?;
+            let mut scores = HashMap::new();
+            for (index, retrievability) in std::iter::repeat_n(0.20, self.due_reviews)
+                .chain(std::iter::repeat_n(0.95, self.blocked_reviews))
+                .enumerate()
+            {
+                let card_id = add_memory_state_card(
+                    &mut col,
+                    deck.id,
+                    CardQueue::Review,
+                    CardType::Review,
+                    timing.days_elapsed as i32 + 1 + index as i32,
+                    2 * 86_400,
+                    30.0,
+                )?;
+                scores.insert(
+                    card_id,
+                    RwkvReviewQueueScoreEntry {
+                        retrievability,
+                        intervening_reviews: None,
+                        target_retention: Some(0.75),
+                    },
+                );
+            }
+            let new_ids: HashSet<_> = (0..self.new_cards)
+                .map(|_| CardAdder::new().deck(deck.id).add(&mut col)[0].id)
+                .collect();
+            col.set_rwkv_review_queue_score_entries(deck.id, scores.clone())?;
+
+            let letters = col
+                .queue_as_ids(deck.id)
+                .into_iter()
+                .map(|card_id| {
+                    if new_ids.contains(&card_id) {
+                        'N'
+                    } else if scores[&card_id].retrievability < 0.75 {
+                        'D'
+                    } else {
+                        'M'
+                    }
+                })
+                .collect();
+            Ok((letters, col.counts()))
+        }
+    }
+
+    #[test]
+    fn rwkv_minimum_leaves_review_limit_to_new_cards_when_new_cards_ignore_minimum() -> Result<()> {
+        for review_order in [
+            ReviewCardOrder::RetrievabilityAscending,
+            ReviewCardOrder::Day,
+        ] {
+            for (reviews_per_day, ignore, expected) in [
+                // Off: minimum pulls use the review limit, so new cards get
+                // only what is left after them.
+                (3, false, "DMM"),
+                (4, false, "DMMN"),
+                // On: new cards take their share first; the minimum only
+                // fills the capacity that remains.
+                (3, true, "DNN"),
+                (4, true, "DNNM"),
+            ] {
+                let (queue, counts) = MinimumAndNewCards {
+                    review_order,
+                    new_mix: ReviewMix::AfterReviews,
+                    reviews_per_day,
+                    minimum: 3,
+                    due_reviews: 1,
+                    blocked_reviews: 4,
+                    new_cards: 2,
+                    new_cards_ignore_minimum_reviews: ignore,
+                }
+                .queue()?;
+                let case = format!("{review_order:?} limit {reviews_per_day} ignore {ignore}");
+                assert_eq!(queue, expected, "{case}");
+                assert!(queue.len() <= reviews_per_day as usize, "{case}");
+                let new_count = queue.matches('N').count();
+                assert_eq!(counts, [new_count, 0, queue.len() - new_count], "{case}");
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn rwkv_minimum_reviews_follow_mixed_new_cards_when_new_cards_ignore_minimum() -> Result<()> {
+        for review_order in [
+            ReviewCardOrder::RetrievabilityAscending,
+            ReviewCardOrder::Day,
+        ] {
+            for ignore in [false, true] {
+                let (queue, counts) = MinimumAndNewCards {
+                    review_order,
+                    new_mix: ReviewMix::MixWithReviews,
+                    reviews_per_day: 100,
+                    minimum: 8,
+                    due_reviews: 4,
+                    blocked_reviews: 4,
+                    new_cards: 2,
+                    new_cards_ignore_minimum_reviews: ignore,
+                }
+                .queue()?;
+                let case = format!("{review_order:?} ignore {ignore}: {queue}");
+                assert_eq!(counts, [2, 0, 8], "{case}");
+                let last_new = queue.rfind('N').unwrap();
+                let first_minimum = queue.find('M').unwrap();
+                assert_eq!(first_minimum > last_new, ignore, "{case}");
+                if ignore {
+                    assert!(queue.ends_with("MMMM"), "{case}");
+                }
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn rwkv_minimum_reviews_follow_new_cards_shown_before_reviews_when_new_cards_ignore_minimum(
+    ) -> Result<()> {
+        for review_order in [
+            ReviewCardOrder::RetrievabilityAscending,
+            ReviewCardOrder::Day,
+        ] {
+            let (queue, counts) = MinimumAndNewCards {
+                review_order,
+                new_mix: ReviewMix::BeforeReviews,
+                reviews_per_day: 100,
+                minimum: 8,
+                due_reviews: 4,
+                blocked_reviews: 4,
+                new_cards: 2,
+                new_cards_ignore_minimum_reviews: true,
+            }
+            .queue()?;
+            assert_eq!(queue, "NNDDDDMMMM", "{review_order:?}");
+            assert_eq!(counts, [2, 0, 8], "{review_order:?}");
+        }
+        Ok(())
     }
 }

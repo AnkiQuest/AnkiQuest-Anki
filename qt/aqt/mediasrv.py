@@ -1249,6 +1249,7 @@ exposed_backend_list = [
     # DeckConfigService
     "get_ignored_before_count",
     "get_retention_workload",
+    "preview_study_session",
     # CardRenderingService
     "encode_iri_paths",
     "decode_iri_paths",
