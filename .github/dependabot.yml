@@ -71,9 +71,25 @@ updates:
     open-pull-requests-limit: 1
     cooldown:
       default-days: 7
+    # AnkiQuest's own workflows and actions stay at master.
+    ignore:
+      - dependency-name: "AnkiQuest/*"
     groups:
       actions:
         applies-to: version-updates
         patterns: ["*"]
     commit-message:
       prefix: "chore(ci)"
+
+  # ANKIQUEST: flake.lock, which pins AnkiQuest/Dev, the dev shell's toolchain.
+  - package-ecosystem: "nix"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    cooldown:
+      default-days: 7
+    groups:
+      nix:
+        patterns: ["*"]
+    commit-message:
+      prefix: "chore(deps)"
