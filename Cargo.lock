@@ -1368,7 +1368,7 @@ dependencies = [
 [[package]]
 name = "fsrs"
 version = "7.0.0"
-source = "git+https://github.com/JSchoreels/fsrs-rs.git?rev=4d829b655310eca64362fd0b0075149ad1daa889#4d829b655310eca64362fd0b0075149ad1daa889"
+source = "git+https://github.com/open-spaced-repetition/fsrs-rs.git?rev=e5d5a43b76df4fcc550247203ac53627d0720599#e5d5a43b76df4fcc550247203ac53627d0720599"
 dependencies = [
  "bytemuck",
  "itertools 0.15.0",

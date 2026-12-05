@@ -957,6 +957,8 @@ deck-config-fsrs-on-all-clients =
     not work correctly if one of your clients is older.
 deck-config-optimize-all-tip = You can optimize all presets at once by using the dropdown button next to "Save".
 
+deck-config-fsrs7-scheduling-penalties = Use scheduling penalties in FSRS-7 optimization
+
 deck-config-rwkv-forecast-heading = RWKV review forecast
 deck-config-rwkv-forecast-summary = If you stop studying now, { $count } cards are included. Near means within { $amount } percentage points of the target. Minimum counts extra cards needed to meet your daily minimum.
 deck-config-rwkv-forecast-current = Current retention ({ $retention })
