@@ -389,6 +389,13 @@ deck-config-rwkv-model-sm92-description = Kept from an earlier version: one mode
 deck-config-rwkv-single-model = Use one model for RWKV
 deck-config-rwkv-single-model-explanation = When your presets use both RWKV-Instant and RWKV-Curve (including as Instant's fallback), each normally uses its own model of the chosen size. Turn this on to use the size's Curve model for both: it uses less memory, but Instant predictions are slightly less accurate.
 deck-config-rwkv-single-model-instant-only = If you use Instant without Curve, the size's Instant model always runs alone. FSRS supplies due dates and memory states, and RWKV workload simulation is unavailable.
+deck-config-rwkv-workload-stopped = The RWKV workload simulation stopped before it finished. You can start it again.
+deck-config-rwkv-workload-busy = An RWKV workload simulation is already running.
+deck-config-rwkv-workload-not-ready = RWKV is not ready yet. Try again once it is ready.
+deck-config-rwkv-workload-rebuilding = RWKV is being rebuilt. Try again once it is ready.
+deck-config-rwkv-workload-not-started = No RWKV workload simulation has been started.
+deck-config-rwkv-workload-claimed = The RWKV workload simulation result has already been retrieved.
+deck-config-rwkv-workload-interrupted = The RWKV workload simulation was interrupted.
 deck-config-rwkv-workload-needs-curve = RWKV workload simulation needs RWKV-Curve. Turn on RWKV-Curve in a preset (as its scheduler or as RWKV-Instant's fallback) and save to simulate RWKV workload.
 deck-config-rwkv-optimize-all = Some presets use RWKV-Curve or RWKV-Instant. Optimize All Presets fits only their FSRS fallback parameters; the RWKV model isn't trained by it.
 deck-config-rwkv-optimize-current = This preset uses RWKV-Curve or RWKV-Instant. Optimizing fits only its FSRS fallback parameters; the RWKV model isn't trained by it.
@@ -949,3 +956,26 @@ deck-config-fsrs-on-all-clients =
     Please ensure all of your Anki clients are Anki(Mobile) 23.10+ or AnkiDroid 2.17+. FSRS will
     not work correctly if one of your clients is older.
 deck-config-optimize-all-tip = You can optimize all presets at once by using the dropdown button next to "Save".
+
+deck-config-fsrs7-scheduling-penalties = Use scheduling penalties in FSRS-7 optimization
+
+deck-config-rwkv-forecast-heading = RWKV review forecast
+deck-config-rwkv-forecast-summary = If you stop studying now, { $count } cards are included. Near means within { $amount } percentage points of the target. Minimum counts extra cards needed to meet your daily minimum.
+deck-config-rwkv-forecast-current = Current retention ({ $retention })
+deck-config-rwkv-forecast-selected = Selected retention ({ $retention })
+deck-config-rwkv-forecast-due = Due
+deck-config-rwkv-forecast-minimum = Minimum
+deck-config-rwkv-forecast-near = Near
+deck-config-rwkv-forecast-safe = Safe
+deck-config-rwkv-forecast-waiting = { $total } ({ $ready_count } ready, { $waiting_count } waiting)
+deck-config-rwkv-forecast-empty = No RWKV review cards use this preset.
+deck-config-rwkv-forecast-error = The forecast is unavailable. { $error }
+deck-config-rwkv-status-calculating = Calculating…
+deck-config-rwkv-status-loading = RWKV is loading on this device…
+deck-config-rwkv-status-no-model = No RWKV model is selected for this collection.
+deck-config-rwkv-status-progress = RWKV has loaded { $current_count } of { $total } reviews.
+deck-config-rwkv-status-active = RWKV is active. Reviews processed: { $reviews }.
+deck-config-rwkv-status-scored = RWKV is active. Reviews processed: { $reviews }. Cards scored: { $cards }.
+deck-config-rwkv-status-failed = RWKV could not load. { $error }. Save the options to retry.
+deck-config-rwkv-status-unavailable = RWKV is unavailable on this device.
+deck-config-rwkv-status-error = The RWKV status is unavailable. { $error }

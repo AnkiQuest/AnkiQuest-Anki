@@ -23,6 +23,14 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
     import GlobalLabel from "./GlobalLabel.svelte";
     import { commitEditing, fsrsParams, type DeckOptionsState, ValueTab } from "./lib";
     import { usesRwkv } from "./scheduler-choice";
+    import { DeckConfig_Config_FsrsVersion } from "@generated/anki/deck_config_pb";
+    import {
+        readFsrs7SchedulingPenaltySettings,
+        withFsrs7SchedulingPenaltySettings,
+    } from "./fsrs-scheduling-penalty-settings";
+    import { isDesktop } from "@tslib/platform";
+    import RwkvForecast from "./RwkvForecast.svelte";
+    import RwkvOfflineStatus from "./RwkvOfflineStatus.svelte";
     import SpinBoxFloatRow from "./SpinBoxFloatRow.svelte";
     import Warning from "./Warning.svelte";
     import ParamsInputRow from "./ParamsInputRow.svelte";
@@ -55,6 +63,24 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
     }
 
     const config = state.currentConfig;
+    const presetName = state.currentPresetName;
+    const auxData = state.currentAuxData;
+    function getPenalties(): boolean {
+        return readFsrs7SchedulingPenaltySettings(
+            $auxData,
+            state.fsrs7SchedulingPenaltiesDefault,
+        ).enableSchedulingPenalties;
+    }
+    function setPenalties(enabled: boolean): void {
+        const updated = withFsrs7SchedulingPenaltySettings(
+            $auxData,
+            { enableSchedulingPenalties: enabled },
+            state.fsrs7SchedulingPenaltiesDefault,
+        );
+        if (updated) {
+            auxData.set(updated);
+        }
+    }
     const defaults = state.defaults;
     const fsrsReschedule = state.fsrsReschedule;
     const daysSinceLastOptimization = state.daysSinceLastOptimization;
@@ -238,6 +264,10 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
                         currentParams: params,
                         numOfRelearningSteps: numOfRelearningStepsInDay,
                         healthCheck: $healthCheck,
+                        fsrsVersion: $config.fsrsVersion,
+                        enableSchedulingPenalties:
+                            $config.fsrsVersion ===
+                                DeckConfig_Config_FsrsVersion.SEVEN && getPenalties(),
                         dynamicDesiredRetentionEnabled:
                             $config.fsrsDynamicDesiredRetentionEnabled,
                     });
@@ -408,6 +438,14 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
     {tr.deckConfigFsrsDesiredRetentionHelpMeDecideExperimental()}
 </button>
 
+{#if !isDesktop() && usesRwkv($config)}
+    <RwkvOfflineStatus />
+    <RwkvForecast
+        presetSearch={$presetName.replace(/([\\"])/g, "\\$1")}
+        selected={effectiveDesiredRetention}
+    />
+{/if}
+
 <Warning warning={desiredRetentionChangeInfo} className={"alert-info two-line"} />
 <Warning warning={desiredRetentionWarning} className={retentionWarningClass} />
 
@@ -422,6 +460,15 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
         bind:value={$config.paramSearch}
         placeholder={defaultparamSearch}
     />
+
+    {#if $config.fsrsVersion === DeckConfig_Config_FsrsVersion.SEVEN}
+        <SwitchRow
+            bind:value={getPenalties, setPenalties}
+            defaultValue={state.fsrs7SchedulingPenaltiesDefault}
+        >
+            <SettingTitle>{tr.deckConfigFsrs7SchedulingPenalties()}</SettingTitle>
+        </SwitchRow>
+    {/if}
 
     <SwitchRow bind:value={$fsrsReschedule} defaultValue={false}>
         <SettingTitle on:click={() => openHelpModal("rescheduleCardsOnChange")}>

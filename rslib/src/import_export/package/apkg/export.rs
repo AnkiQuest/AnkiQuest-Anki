@@ -88,6 +88,7 @@ impl Collection {
         let mut temp_col = Collection::new_minimal(path)?;
         progress.set(ExportProgress::File)?;
         temp_col.insert_data(&data)?;
+        temp_col.set_config(super::EXPORTED_DECK_CONFIGS, &options.with_deck_configs)?;
         temp_col.set_creation_stamp(self.storage.creation_stamp()?)?;
         temp_col.set_creation_utc_offset(data.creation_utc_offset)?;
         temp_col.close(Some(meta.schema_version()))?;
