@@ -20,6 +20,10 @@ bench = ["criterion"]
 rustls = ["reqwest/rustls-tls", "reqwest/rustls-tls-native-roots"]
 native-tls = ["reqwest/native-tls"]
 
+[[example]]
+name = "rwkv_offline_host"
+test = true
+
 [[bench]]
 name = "benchmark"
 harness = false

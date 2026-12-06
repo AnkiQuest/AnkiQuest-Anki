@@ -244,3 +244,134 @@ fn fsrs_params_stripped_on_export_without_scheduling() {
     assert!(conf.inner.fsrs_params_5.is_empty());
     assert!(conf.inner.fsrs_params_6.is_empty());
 }
+
+#[test]
+fn import_recognizes_an_exported_untouched_default_preset() -> Result<()> {
+    let (mut source, directory) = open_fs_test_collection("default-preset-source");
+    let config = source.storage.get_deck_config(DeckConfigId(1))?.unwrap();
+    assert_eq!(config.mtime_secs, TimestampSecs(0));
+    NoteAdder::basic(&mut source).add(&mut source);
+    let id = source.get_first_card().id;
+    // Both stability traces are present. Reconstructing from S90 alone loses them.
+    source.storage.db.execute(
+        r#"update cards set data = '{"s":20,"s_int":15,"s_fast":5,"d":6}' where id = ?"#,
+        [id],
+    )?;
+    let stored = source.storage.get_card(id)?.unwrap().memory_state.unwrap();
+
+    let import = |path: &std::path::Path, with_deck_configs, fsrs_version| -> Result<_> {
+        let (mut target, _target_directory) = open_fs_test_collection("default-preset-target");
+        target.set_config_bool(BoolKey::Fsrs, true, false)?;
+        if let Some(version) = fsrs_version {
+            let mut config = target.storage.get_deck_config(DeckConfigId(1))?.unwrap();
+            config.inner.fsrs_version = version as i32;
+            target.add_or_update_deck_config(&mut config)?;
+        }
+        target.import_apkg(
+            path,
+            ImportAnkiPackageOptions {
+                with_scheduling: true,
+                with_deck_configs,
+                ..Default::default()
+            },
+        )?;
+        Ok(target.storage.get_card(id)?.unwrap().memory_state.unwrap())
+    };
+    let path = directory.path().join("default.apkg");
+    for legacy in [false, true] {
+        for export_configs in [false, true] {
+            source.export_apkg(
+                &path,
+                ExportAnkiPackageOptions {
+                    legacy,
+                    with_scheduling: true,
+                    with_deck_configs: export_configs,
+                    ..Default::default()
+                },
+                SearchNode::WholeCollection,
+                None,
+            )?;
+            let imported = import(&path, true, None)?;
+            assert_eq!(imported.stability, stored.stability);
+            assert_ne!(import(&path, false, None)?, stored);
+            if export_configs {
+                assert_eq!(imported, stored);
+                let fsrs6 = import(&path, true, Some(crate::deckconfig::FsrsVersion::Six))?;
+                assert!(fsrs6.stability_fast.is_none());
+            } else {
+                assert_ne!(imported, stored);
+            }
+        }
+    }
+    // An unmarked archive can contain a user's saved import-dialog preference.
+    // It provides no evidence the untouched preset was exported.
+    source.set_config_bool(BoolKey::WithDeckConfigs, true, false)?;
+    source.export_colpkg(&path, false, false)?;
+    assert_ne!(import(&path, true, None)?, stored);
+    Ok(())
+}
+
+fn export_card_with_memory_state(source: &mut Collection, path: &std::path::Path) -> Result<Card> {
+    NoteAdder::basic(source).add(source);
+    let card = source.get_first_card();
+    source.storage.db.execute(
+        r#"update cards set data = '{"s":20.0,"d":6.0}' where id = ?"#,
+        [card.id],
+    )?;
+    source.export_apkg(
+        path,
+        ExportAnkiPackageOptions {
+            with_scheduling: true,
+            ..Default::default()
+        },
+        SearchNode::WholeCollection,
+        None,
+    )?;
+    Ok(source.storage.get_card(card.id)?.unwrap())
+}
+
+#[test]
+fn import_without_fsrs_preserves_the_packages_memory_state() -> Result<()> {
+    let (mut source, directory) = open_fs_test_collection("sm2-source");
+    let (mut target, _target_dir) = open_fs_test_collection("sm2-target");
+    assert!(!target.get_config_bool(BoolKey::Fsrs));
+    let path = directory.path().join("foreign.apkg");
+    let original = export_card_with_memory_state(&mut source, &path)?;
+    target.import_apkg(
+        &path,
+        ImportAnkiPackageOptions {
+            with_scheduling: true,
+            ..Default::default()
+        },
+    )?;
+    let imported = target.storage.get_card(original.id)?.unwrap();
+    assert_eq!(imported.memory_state, original.memory_state);
+    assert_eq!(imported.desired_retention, original.desired_retention);
+    assert_eq!(imported.decay, original.decay);
+    Ok(())
+}
+
+#[test]
+fn import_keeps_cards_when_fsrs_repair_fails() -> Result<()> {
+    let (mut source, directory) = open_fs_test_collection("fsrs-repair-source");
+    let (mut target, _target_dir) = open_fs_test_collection("fsrs-repair-target");
+    target.set_config_bool(BoolKey::Fsrs, true, false)?;
+    let path = directory.path().join("foreign.apkg");
+    let card = export_card_with_memory_state(&mut source, &path)?;
+    // The card insert succeeds; only the subsequent local repair fails.
+    target.storage.db.execute_batch(
+        "create temp trigger reject_repair before update of data on cards
+         begin select raise(abort, 'fixture FSRS repair failure'); end",
+    )?;
+    target.import_apkg(
+        &path,
+        ImportAnkiPackageOptions {
+            with_scheduling: true,
+            ..Default::default()
+        },
+    )?;
+    let imported = target.storage.get_card(card.id)?.unwrap();
+    assert_eq!(imported.memory_state.unwrap().stability, 20.0);
+    assert!(target.storage.get_note(imported.note_id)?.is_some());
+    Ok(())
+}

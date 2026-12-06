@@ -6,3 +6,5 @@ mod import;
 mod tests;
 
 pub(crate) use import::NoteMeta;
+
+const EXPORTED_DECK_CONFIGS: &str = "ankiquest.apkg.withDeckConfigs";

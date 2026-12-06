@@ -33,6 +33,38 @@ on:
         default: false
         required: false
         type: boolean
+  # AnkiQuest: ankiquest-nightly.yml calls this, unsigned, with the same inputs.
+  workflow_call:
+    inputs:
+      version:
+        description: "Version for draft release/PyPI (must match .version)"
+        required: true
+        type: string
+      skip-ci-check:
+        description: "Skip the CI status check (for hotfix releases from non-main branches)"
+        default: false
+        required: false
+        type: boolean
+      sign:
+        description: "Sign macOS and Windows artifacts (requires release environment)"
+        default: false
+        required: false
+        type: boolean
+      draft-release:
+        description: "Create a draft GitHub release (requires sign)"
+        default: false
+        required: false
+        type: boolean
+      publish-testpypi:
+        description: "Publish wheels to TestPyPI"
+        default: false
+        required: false
+        type: boolean
+      publish-pypi:
+        description: "Publish wheels to PyPI after TestPyPI"
+        default: false
+        required: false
+        type: boolean
 
 permissions:
   contents: read
