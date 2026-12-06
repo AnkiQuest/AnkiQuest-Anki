@@ -2,10 +2,11 @@ name: Docs Site
 
 on:
   workflow_dispatch:
+  # ANKIQUEST: master is the fork's default branch.
   push:
-    branches: [main]
+    branches: [master]
   pull_request:
-    branches: [main, mintlify-docs]
+    branches: [master, mintlify-docs]
     paths:
       - ".github/workflows/docs-site.yml"
       - "docs-site/**"

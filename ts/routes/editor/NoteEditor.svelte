@@ -103,6 +103,7 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
     import type { HistoryEntry, NotetypeIdAndModTime, SessionOptions } from "./types";
 
     let loadController: AbortController | null = null;
+    let replacingFields: AbortSignal | undefined;
     let initialLoadArgs: Partial<LoadNoteArgs> | null = null;
     let contextMenu: ContextMenu;
     const [onContextMenu, contextMenuItems] = setupContextMenu();
@@ -314,19 +315,9 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
     let notetypeChooser: NotetypeChooser;
     let deckChooser: DeckChooser;
 
-    async function onNotetypeChange(notetypeId: bigint) {
-        loadNote({ notetypeId, copyFromNote: note });
-        if (
-            !(
-                await getConfigBool({
-                    key: ConfigKey_Bool.ADDING_DEFAULTS_TO_CURRENT_DECK,
-                })
-            ).val
-        ) {
-            const deckId = await defaultDeckForNotetype({ ntid: notetypeId });
-            deckChooser.select(deckId.did);
-        }
+    function onNotetypeChange(notetypeId: bigint) {
         lastAddedNote = null;
+        return loadNote({ notetypeId, deckId: null, copyFromNote: note });
     }
 
     let notetypeMeta: NotetypeIdAndModTime | null = null;
@@ -1057,8 +1048,22 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
             }
         }
         if (mode === "add") {
-            deckChooser.select(selectedDeckId!);
             notetypeChooser.select(selectedNotetypeId!);
+            if (
+                copyFromNote &&
+                notetypeId &&
+                !deckId &&
+                !(
+                    await getConfigBool(
+                        { key: ConfigKey_Bool.ADDING_DEFAULTS_TO_CURRENT_DECK },
+                        { signal },
+                    )
+                ).val
+            ) {
+                selectedDeckId = (
+                    await defaultDeckForNotetype({ ntid: notetypeId }, { signal })
+                ).did;
+            }
         }
 
         const notetype = await getNotetype(
@@ -1082,7 +1087,7 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
             clozeFieldOrds.includes(index),
         );
         if (mode === "add") {
-            setNote(await newNote({ ntid: notetype.id }));
+            setNote(await newNote({ ntid: notetype.id }, { signal }));
         } else {
             try {
                 let n = await getNote(
@@ -1103,9 +1108,7 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
         }
         if (copyFromNote) {
             const oldFieldNames = (
-                await getFieldNames({
-                    ntid: copyFromNote.notetypeId,
-                })
+                await getFieldNames({ ntid: copyFromNote.notetypeId }, { signal })
             ).vals;
             const newFieldNames = fieldNames;
             const copiedFieldNames = new Set<string>();
@@ -1166,8 +1169,15 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
         const lastHighlightColor =
             (await getProfileConfig("lastHighlightColor")) ?? "#0000ff";
 
+        signal.throwIfAborted();
         saveSession();
         setFields(fieldNames, fieldValues);
+        if (mode === "add" && selectedDeckId) {
+            deckChooser.select(selectedDeckId);
+        }
+        if (replacingFields === signal) {
+            replacingFields = undefined;
+        }
         setIsImageOcclusion(
             notetype.config?.originalStockKind ===
                 StockNotetype_OriginalStockKind.IMAGE_OCCLUSION,
@@ -1241,15 +1251,28 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
             loadController.abort();
         }
         loadController = new AbortController();
-        await loadNoteInner(
-            initialLoadArgs
-                ? ({
-                      ...initialLoadArgs,
-                      ...args,
-                  } as LoadNoteArgs)
-                : (args as LoadNoteArgs),
-            loadController.signal,
-        );
+        const signal = loadController.signal;
+        const previousNote =
+            mode === "add" && args.notetypeId ? args.copyFromNote : undefined;
+        replacingFields = previousNote ? signal : undefined;
+        try {
+            await loadNoteInner(
+                initialLoadArgs
+                    ? ({
+                          ...initialLoadArgs,
+                          ...args,
+                      } as LoadNoteArgs)
+                    : (args as LoadNoteArgs),
+                signal,
+            );
+        } finally {
+            if (previousNote && replacingFields === signal) {
+                // A failed switch still has its original fields on screen.
+                note = previousNote;
+                notetypeChooser.select(note.notetypeId);
+                replacingFields = undefined;
+            }
+        }
     }
 
     async function reloadNote() {
@@ -1428,6 +1451,7 @@ components and functionality for general note editing.
 <div
     class="note-editor"
     role="presentation"
+    inert={Boolean(replacingFields)}
     bind:this={noteEditor}
     on:contextmenu={(event) => {
         if (!isLegacy) {

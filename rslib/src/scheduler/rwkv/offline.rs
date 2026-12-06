@@ -960,7 +960,7 @@ impl Collection {
     /// it again, or with nothing loaded, does nothing.
     pub(crate) fn rwkv_unload_offline(&mut self) {
         REGISTERED_MODELS.lock().unwrap().remove(&self.col_path);
-        self.rwkv_offline_workload_cancel();
+        self.rwkv_offline_workload_unload();
         {
             let mut building = BUILDING.lock().unwrap();
             if building
