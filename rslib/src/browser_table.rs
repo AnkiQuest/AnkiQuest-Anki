@@ -611,29 +611,9 @@ impl RowContext {
                 CardType::Review | CardType::Relearn => (),
             }
         }
-<<<<<<< HEAD
-        let intervals: Vec<u64> = self
-            .cards
-            .iter()
-            .filter(|c| matches!(c.ctype, CardType::Review | CardType::Relearn))
-            .map(|c| c.interval as u64)
-            .collect();
-        if intervals.is_empty() {
-            "".into()
-        } else {
-            // u64: the seconds overflow u32 past 49,710 days (spec
-            // ui.browser-interval-average)
-            time_span(
-                (intervals.iter().sum::<u64>() * 86400 / (intervals.len() as u64)) as f32,
-                &self.tr,
-                false,
-            )
-        }
-=======
         average_review_interval_secs(&self.cards)
             .map(|secs| time_span(secs, &self.tr, false))
             .unwrap_or_default()
->>>>>>> c5e7d84da9c43e95ab60cb2303798339050a0cf4
     }
 
     fn card_mod_str(&self) -> String {
@@ -714,7 +694,6 @@ impl RowContext {
 }
 
 #[cfg(test)]
-<<<<<<< HEAD
 mod tests {
     use anki_proto::deck_config::deck_configs_for_update::current_deck::Limits;
     use anki_proto::deck_config::UpdateDeckConfigsMode;
@@ -858,7 +837,10 @@ mod tests {
         let expected = time_span(s90 * 86400.0, &ctx.tr, false);
         assert_eq!(actual, expected);
         Ok(())
-=======
+    }
+}
+
+#[cfg(test)]
 mod test {
     use super::*;
 
@@ -902,6 +884,5 @@ mod test {
             ]),
             Some(5_662_310_400.0)
         );
->>>>>>> c5e7d84da9c43e95ab60cb2303798339050a0cf4
     }
 }

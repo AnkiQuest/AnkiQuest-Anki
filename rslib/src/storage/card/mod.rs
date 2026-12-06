@@ -1464,24 +1464,18 @@ mod test {
     use crate::card::CardQueue;
     use crate::card::CardType;
     use crate::collection::Collection;
-<<<<<<< HEAD
+    use crate::deckconfig::DeckConfig;
+    use crate::deckconfig::ReviewCardOrder;
     use crate::decks::Deck;
     use crate::decks::DeckId;
     use crate::decks::NativeDeckName;
-=======
-    use crate::deckconfig::DeckConfig;
-    use crate::deckconfig::ReviewCardOrder;
->>>>>>> c5e7d84da9c43e95ab60cb2303798339050a0cf4
     use crate::notes::NoteId;
     use crate::revlog::RevlogEntry;
     use crate::revlog::RevlogId;
     use crate::revlog::RevlogReviewKind;
-<<<<<<< HEAD
-    use crate::storage::deck::test::add_cards_around_cutoffs;
-=======
     use crate::scheduler::timing::SchedTimingToday;
     use crate::storage::card::review_order_sql;
->>>>>>> c5e7d84da9c43e95ab60cb2303798339050a0cf4
+    use crate::storage::deck::test::add_cards_around_cutoffs;
     use crate::storage::SqliteStorage;
     use crate::timestamp::TimestampSecs;
     use crate::types::Usn;
