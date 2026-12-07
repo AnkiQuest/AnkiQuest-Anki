@@ -14,6 +14,8 @@ use unicase::UniCase;
 use super::SqliteStorage;
 use crate::card::CardQueue;
 use crate::decks::immediate_parent_name;
+use crate::decks::siblings::DueKind;
+use crate::decks::siblings::DueSibling;
 use crate::decks::DeckCommon;
 use crate::decks::DeckKindContainer;
 use crate::decks::DeckSchema11;
@@ -273,6 +275,36 @@ impl SqliteStorage {
         }
 
         Ok(decks)
+    }
+
+    /// Every card that may be due on `day_cutoff`, by note, in the order the
+    /// study queue gathers them.
+    pub(crate) fn due_sibling_cards(
+        &self,
+        day_cutoff: u32,
+        next_day_at: TimestampSecs,
+        now: TimestampSecs,
+    ) -> Result<Vec<DueSibling>> {
+        let sql = include_str!("due_siblings.sql").replace(
+            "REVIEW_DUE",
+            &crate::storage::card::due_day_or_review_step_sql("", "?1", "?3"),
+        );
+        let mut cards: Vec<(DueSibling, i64, CardId)> = self
+            .db
+            .prepare_cached(&sql)?
+            .query_and_then(params![day_cutoff, next_day_at, now], |row| {
+                let card = DueSibling {
+                    note: row.get(0)?,
+                    deck: row.get(1)?,
+                    original_deck: row.get(2)?,
+                    kind: DueKind::from_rank(row.get(3)?),
+                };
+                Ok((card, row.get(4)?, row.get(5)?))
+            })?
+            .collect::<Result<_>>()?;
+        // Grouping and sorting here is faster than in SQL.
+        cards.sort_unstable_by_key(|(card, due, id)| (card.note, card.kind, *due, *id));
+        Ok(cards.into_iter().map(|(card, ..)| card).collect())
     }
 
     pub(crate) fn due_counts(

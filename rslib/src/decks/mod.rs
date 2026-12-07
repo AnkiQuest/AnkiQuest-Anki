@@ -11,6 +11,7 @@ mod remove;
 mod reparent;
 mod schema11;
 mod service;
+pub(crate) mod siblings;
 mod stats;
 pub mod tree;
 pub(crate) mod undo;
