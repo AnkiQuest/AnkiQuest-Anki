@@ -81,7 +81,7 @@ updates:
     commit-message:
       prefix: "chore(ci)"
 
-  # ANKIQUEST: flake.lock, which pins AnkiQuest/Dev, the dev shell's toolchain.
+  # ANKIQUEST: flake.lock, which pins AnkiQuest/Infra, the dev shell's toolchain.
   - package-ecosystem: "nix"
     directory: "/"
     schedule:
