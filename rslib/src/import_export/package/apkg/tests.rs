@@ -248,7 +248,6 @@ fn fsrs_params_stripped_on_export_without_scheduling() {
 }
 
 #[test]
-<<<<<<< HEAD
 fn import_recognizes_an_exported_untouched_default_preset() -> Result<()> {
     let (mut source, directory) = open_fs_test_collection("default-preset-source");
     let config = source.storage.get_deck_config(DeckConfigId(1))?.unwrap();
@@ -377,7 +376,9 @@ fn import_keeps_cards_when_fsrs_repair_fails() -> Result<()> {
     assert_eq!(imported.memory_state.unwrap().stability, 20.0);
     assert!(target.storage.get_note(imported.note_id)?.is_some());
     Ok(())
-=======
+}
+
+#[test]
 fn invalid_package_returns_import_error() {
     let (mut col, tempdir) = open_fs_test_collection("target");
     let apkg_path = tempdir.path().join("invalid.apkg");
@@ -393,5 +394,4 @@ fn invalid_package_returns_import_error() {
             source: ImportError::Corrupt
         }
     );
->>>>>>> 27e017c7ca6ee763f2a63303931eedfc02a3098b
 }
