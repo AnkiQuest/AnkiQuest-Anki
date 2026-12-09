@@ -122,6 +122,10 @@ fn main() -> Result<()> {
             data.join("compact-state-codec.json.gz").is_file(),
         ),
         (
+            "rwkv_session_vectors",
+            data.join("session-inputs-vectors.json.gz").is_file(),
+        ),
+        (
             "rwkv_time_recal_vectors",
             data.join("time-recal-vectors.json.gz").is_file(),
         ),

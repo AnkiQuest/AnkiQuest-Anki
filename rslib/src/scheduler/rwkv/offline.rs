@@ -739,6 +739,11 @@ fn answered_input(review: &Review) -> ReviewInput {
         current_elapsed_seconds: Some(review.elapsed_seconds),
         target_retentions: [None; 4],
         enforce_grade_order: true,
+        show_millis: Some(
+            review
+                .review_id
+                .saturating_sub(review.duration_millis.max(0)),
+        ),
     }
 }
 
@@ -748,6 +753,9 @@ fn forecast_input(mut query: ReviewInput, secs: i64, days: i64) -> ReviewInput {
         query.current_elapsed_seconds = query.current_elapsed_seconds.map(|s| s + secs);
         query.current_elapsed_days = query.current_elapsed_days.map(|d| d + days);
         query.day_offset = query.day_offset.map(|d| d + days);
+        query.show_millis = query
+            .show_millis
+            .map(|show| show.saturating_add(secs.saturating_mul(1_000)));
     }
     query
 }
@@ -836,6 +844,14 @@ fn query_input(row: &Row) -> ReviewInput {
         current_elapsed_seconds: row.current_elapsed_seconds.map(i64::from),
         target_retentions: [Some(target); 4],
         enforce_grade_order: row.enforce_grade_order.unwrap_or(true),
+        show_millis: row
+            .current_elapsed_since_secs
+            .zip(row.current_elapsed_seconds)
+            .map(|(start, elapsed)| {
+                start
+                    .saturating_add(i64::from(elapsed))
+                    .saturating_mul(1_000)
+            }),
     }
 }
 
@@ -2549,6 +2565,25 @@ mod test {
             ..Default::default()
         };
         assert_eq!(query_input(&numeric).preset_id, Some(123));
+    }
+
+    #[test]
+    fn session_show_time_tracks_history_queries_and_forecasts() {
+        let review = Review {
+            review_id: 1_003_400,
+            duration_millis: 3_400,
+            ..Default::default()
+        };
+        assert_eq!(answered_input(&review).show_millis, Some(1_000_000));
+        assert_eq!(query_input(&Row::default()).show_millis, None);
+        let row = Row {
+            current_elapsed_since_secs: Some(1_000),
+            current_elapsed_seconds: Some(45),
+            ..Default::default()
+        };
+        let query = query_input(&row);
+        assert_eq!(query.show_millis, Some(1_045_000));
+        assert_eq!(forecast_input(query, 90, 0).show_millis, Some(1_135_000));
     }
 
     fn add_review(col: &mut Collection, card_id: CardId, id: i64) {
