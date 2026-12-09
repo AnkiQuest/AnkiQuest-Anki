@@ -10,6 +10,8 @@ use std::collections::HashMap;
 use anki_proto::decks::DeckTreeNode;
 
 use super::counts::ScopedDueCounts;
+use super::limits::remaining_limits_map;
+use super::limits::RemainingLimits;
 use super::DueCounts;
 use crate::deckconfig::DeckConfig;
 use crate::deckconfig::DeckConfigId;
@@ -110,13 +112,16 @@ impl BuryMode {
 
 impl Collection {
     /// For each deck in `tree` whose study queue buries siblings, the cards
-    /// it buries in each of its decks.
+    /// it buries in each of its decks. Cards the queue's daily limits keep
+    /// out bury nothing, as the queue never sees them.
     pub(crate) fn buried_siblings(
         &mut self,
         tree: &DeckTreeNode,
         decks: &HashMap<DeckId, Deck>,
         configs: &HashMap<DeckConfigId, DeckConfig>,
+        counts: &HashMap<DeckId, DueCounts>,
         timing: SchedTimingToday,
+        new_cards_ignore_review_limit: bool,
     ) -> Result<BuriedByScope> {
         // Without any burying there is nothing to read.
         if !configs
@@ -129,6 +134,13 @@ impl Collection {
             self.storage
                 .due_sibling_cards(timing.days_elapsed, timing.next_day_at, timing.now)?;
         let ancestors = DeckAncestors::new(tree);
+        let limits = remaining_limits_map(
+            decks.values(),
+            configs,
+            timing.days_elapsed,
+            new_cards_ignore_review_limit,
+        );
+        let totals = SubtreeTotals::new(tree, counts);
         let mode = |deck: DeckId| {
             decks
                 .get(&deck)
@@ -137,6 +149,30 @@ impl Collection {
                 .map(BuryMode::from_deck_config)
                 .unwrap_or_default()
         };
+
+        // How many of the sibling cards the queue studying each scope
+        // actually gathers, after its daily limits take the cards that come
+        // before them.
+        let mut candidate_totals: HashMap<DeckId, (u32, u32)> = HashMap::new();
+        for note_cards in cards.chunk_by(|a, b| a.note == b.note) {
+            if note_cards.len() < 2 {
+                continue;
+            }
+            for card in note_cards {
+                for scope in ancestors.of(card.deck) {
+                    let totals = candidate_totals.entry(*scope).or_default();
+                    match card.kind {
+                        DueKind::IntradayLearning => {}
+                        DueKind::InterdayLearning | DueKind::Review => totals.0 += 1,
+                        DueKind::New => totals.1 += 1,
+                    }
+                }
+            }
+        }
+        let mut slots: HashMap<DeckId, (u32, u32)> = candidate_totals
+            .keys()
+            .map(|scope| (*scope, gathered_counts(*scope, &candidate_totals, &limits, &totals)))
+            .collect();
 
         // Gather each note's cards in every deck that holds at least one of
         // them, in queue order, as the queue would when studying that deck.
@@ -166,12 +202,131 @@ impl Collection {
                             .entry(card.deck)
                             .or_default()
                             .add(card.kind);
+                        // A buried card is never gathered, so it uses no
+                        // limit slot.
+                    } else if card.uses_limit()
+                        && !slots
+                            .get_mut(&scope)
+                            .is_some_and(|slots| take_slot(slots, card.kind))
+                    {
+                        // The queue's limit keeps this card out, so it
+                        // buries nothing and sets no bury mode.
+                        continue;
                     }
                     seen = Some(seen.map_or(card_mode, |seen| seen.union(card_mode)));
                 }
             }
         }
         Ok(buried)
+    }
+}
+
+impl DueSibling {
+    /// True when the queue only gathers this card while a daily limit has
+    /// room left for it.
+    fn uses_limit(self) -> bool {
+        !matches!(self.kind, DueKind::IntradayLearning)
+    }
+}
+
+/// Takes a gather slot of `kind` from `slots`, which hold the review and new
+/// slots left in a scope. Returns false when the kind's limit is spent.
+fn take_slot(slots: &mut (u32, u32), kind: DueKind) -> bool {
+    let slot = match kind {
+        DueKind::IntradayLearning => return true,
+        DueKind::InterdayLearning | DueKind::Review => &mut slots.0,
+        DueKind::New => &mut slots.1,
+    };
+    if *slot == 0 {
+        false
+    } else {
+        *slot -= 1;
+        true
+    }
+}
+
+/// The sibling cards the queue studying `scope` gathers: the cards that
+/// remain after the scope's other due cards have taken their share of the
+/// daily limits.
+fn gathered_counts(
+    scope: DeckId,
+    candidate_totals: &HashMap<DeckId, (u32, u32)>,
+    limits: &HashMap<DeckId, RemainingLimits>,
+    totals: &SubtreeTotals,
+) -> (u32, u32) {
+    let limits = limits.get(&scope).copied().unwrap_or_default();
+    let (candidates_limited, candidates_new) = candidate_totals
+        .get(&scope)
+        .copied()
+        .unwrap_or_default();
+    let due_limited = totals.limited_reviews(scope);
+    let due_new = totals.new_cards(scope);
+    let gathered_limited = due_limited.min(limits.review);
+    let review_room_after = limits.review.saturating_sub(gathered_limited);
+    let new_limit = if limits.cap_new_to_review {
+        limits.new.min(review_room_after)
+    } else {
+        limits.new
+    };
+    let gathered_new = due_new.min(new_limit);
+    (
+        candidates_limited.saturating_sub(due_limited - gathered_limited),
+        candidates_new.saturating_sub(due_new - gathered_new),
+    )
+}
+
+/// The due counts of a deck and its subdecks, by limit kind.
+struct SubtreeTotals {
+    limited_reviews: HashMap<DeckId, u32>,
+    new_cards: HashMap<DeckId, u32>,
+}
+
+impl SubtreeTotals {
+    fn new(tree: &DeckTreeNode, counts: &HashMap<DeckId, DueCounts>) -> Self {
+        fn add(
+            node: &DeckTreeNode,
+            counts: &HashMap<DeckId, DueCounts>,
+            limited_reviews: &mut HashMap<DeckId, u32>,
+            new_cards: &mut HashMap<DeckId, u32>,
+        ) -> (u32, u32) {
+            let own = counts.get(&DeckId(node.deck_id));
+            let own_limited = own
+                .map(|counts| {
+                    (counts.review + counts.interday_learning)
+                        .saturating_sub(counts.review_limit_exempt)
+                        .saturating_sub(counts.interday_learning_limit_exempt)
+                })
+                .unwrap_or_default();
+            let own_new = own.map_or(0, |counts| counts.new);
+            let mut total_limited = own_limited;
+            let mut total_new = own_new;
+            for child in &node.children {
+                let (child_limited, child_new) =
+                    add(child, counts, limited_reviews, new_cards);
+                total_limited += child_limited;
+                total_new += child_new;
+            }
+            if node.deck_id != 0 {
+                limited_reviews.insert(DeckId(node.deck_id), total_limited);
+                new_cards.insert(DeckId(node.deck_id), total_new);
+            }
+            (total_limited, total_new)
+        }
+        let mut limited_reviews = HashMap::new();
+        let mut new_cards = HashMap::new();
+        add(tree, counts, &mut limited_reviews, &mut new_cards);
+        Self {
+            limited_reviews,
+            new_cards,
+        }
+    }
+
+    fn limited_reviews(&self, deck: DeckId) -> u32 {
+        self.limited_reviews.get(&deck).copied().unwrap_or_default()
+    }
+
+    fn new_cards(&self, deck: DeckId) -> u32 {
+        self.new_cards.get(&deck).copied().unwrap_or_default()
     }
 }
 

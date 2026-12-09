@@ -422,7 +422,14 @@ impl Collection {
                 .collect();
             // Studying a deck buries siblings, so each deck where that
             // changes a count gets its own counts, as RWKV scopes do.
-            let buried = self.buried_siblings(&tree, &decks_map, &dconf, timing_at_stamp)?;
+            let buried = self.buried_siblings(
+                &tree,
+                &decks_map,
+                &dconf,
+                &counts,
+                timing_at_stamp,
+                new_cards_ignore_review_limit,
+            )?;
             add_buried_scopes(&tree, &counts, &mut scoped_counts, &buried);
             add_counts(&mut tree, &counts);
             let limits = remaining_limits_map(
@@ -1574,6 +1581,32 @@ mod test {
                 "bury_new={bury_new} bury_reviews={bury_reviews}"
             );
         }
+        Ok(())
+    }
+
+    /// A review the daily limit keeps out buries nothing: the queue never
+    /// considers it, so the new sibling it would have buried stays.
+    #[test]
+    fn deck_tree_counts_match_queue_when_the_review_limit_hides_a_sibling() -> Result<()> {
+        use crate::tests::CardAdder;
+
+        let mut col = Collection::new();
+        col.set_config_bool(BoolKey::NewCardsIgnoreReviewLimit, true, false)?;
+        col.update_default_deck_config(|config| {
+            config.bury_new = true;
+            config.reviews_per_day = 0;
+        });
+        CardAdder::new().siblings(2).due_dates(["0"]).add(&mut col);
+
+        let deck = DeckId(1);
+        let queue = col.build_queues(deck)?.counts();
+        let tree = col.deck_tree(Some(TimestampSecs::now()))?;
+        let node = get_deck_in_tree(tree, deck).unwrap();
+        assert_eq!(
+            (node.new_count as usize, node.review_count as usize),
+            (queue.new, queue.review)
+        );
+        assert_eq!(queue.new, 1);
         Ok(())
     }
 
