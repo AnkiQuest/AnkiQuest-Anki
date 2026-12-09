@@ -36,7 +36,7 @@ use crate::storage::SqliteStorage;
 /// collection is extracted to a disposable file and opened read-only, without
 /// applying migrations or modifying the archive.
 pub(crate) fn validate_colpkg(path: &Path) -> Result<()> {
-    let mut archive = ZipArchive::new(open_file(path)?)?;
+    let mut archive = ZipArchive::new(open_file(path)?).or_import_error()?;
     let meta = Meta::from_archive(&mut archive)?;
     let mut collection = new_tempfile()?;
     copy_collection(&mut archive, &mut collection, &meta)?;
@@ -52,7 +52,7 @@ pub(crate) fn validate_colpkg(path: &Path) -> Result<()> {
 /// SQLite header. Unlike [validate_colpkg], it does not read the collection
 /// body, so it is fast enough to run while the collection is locked.
 pub(crate) fn check_colpkg_header(path: &Path) -> Result<()> {
-    let mut archive = ZipArchive::new(open_file(path)?)?;
+    let mut archive = ZipArchive::new(open_file(path)?).or_import_error()?;
     let meta = Meta::from_archive(&mut archive)?;
     let mut file =
         archive
