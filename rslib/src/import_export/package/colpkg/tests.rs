@@ -10,6 +10,7 @@ use anki_io::read_file;
 use tempfile::tempdir;
 
 use crate::collection::CollectionBuilder;
+use crate::error::ZipResultExt;
 use crate::import_export::package::import_colpkg;
 use crate::import_export::package::validate_colpkg;
 use crate::media::MediaManager;
@@ -98,8 +99,10 @@ fn archive_validation_rejects_corrupt_members() -> Result<()> {
         let path = dir.path().join("backup.colpkg");
         collection_with_media(dir.path(), "corrupt")?.export_colpkg(&path, true, legacy)?;
         validate_colpkg(&path)?;
-        let offset = zip::ZipArchive::new(std::fs::File::open(&path)?)?
-            .by_name(member)?
+        let offset = zip::ZipArchive::new(std::fs::File::open(&path)?)
+            .or_import_error()?
+            .by_name(member)
+            .or_import_error()?
             .central_header_start()
             + 16;
         // Damage the declared CRC, leaving decompression and SQLite contents
@@ -150,11 +153,13 @@ fn archive_with_collection(path: &Path, data: &[u8]) -> Result<()> {
     use std::io::Write;
 
     let mut zip = zip::ZipWriter::new(std::fs::File::create(path)?);
-    zip.start_file("collection.anki2", zip::write::SimpleFileOptions::default())?;
+    zip.start_file("collection.anki2", zip::write::SimpleFileOptions::default())
+        .or_export_error(path)?;
     zip.write_all(data)?;
-    zip.start_file("media", zip::write::SimpleFileOptions::default())?;
+    zip.start_file("media", zip::write::SimpleFileOptions::default())
+        .or_export_error(path)?;
     zip.write_all(b"{}")?;
-    zip.finish()?;
+    zip.finish().or_export_error(path)?;
     Ok(())
 }
 
@@ -163,16 +168,16 @@ fn modern_package_without_metadata_is_not_a_legacy_backup() -> Result<()> {
     let dir = tempdir()?;
     let source = dir.path().join("source.colpkg");
     collection_with_media(dir.path(), "metadata")?.export_colpkg(&source, false, false)?;
-    let mut archive = zip::ZipArchive::new(std::fs::File::open(&source)?)?;
+    let mut archive = zip::ZipArchive::new(std::fs::File::open(&source)?).or_import_error()?;
     let path = dir.path().join("missing-meta.colpkg");
     let mut writer = zip::ZipWriter::new(std::fs::File::create(&path)?);
     for index in 0..archive.len() {
-        let file = archive.by_index(index)?;
+        let file = archive.by_index(index).or_import_error()?;
         if file.name().unwrap() != "meta" {
-            writer.raw_copy_file(file)?;
+            writer.raw_copy_file(file).or_export_error(&path)?;
         }
     }
-    writer.finish()?;
+    writer.finish().or_export_error(&path)?;
     assert!(validate_colpkg(&path).is_err());
     Ok(())
 }
@@ -199,19 +204,21 @@ fn unreadable_legacy_collection_does_not_fall_back_to_dummy() -> Result<()> {
     let dir = tempdir()?;
     let source = dir.path().join("source.colpkg");
     collection_with_media(dir.path(), "metadata")?.export_colpkg(&source, false, true)?;
-    let mut archive = zip::ZipArchive::new(std::fs::File::open(&source)?)?;
+    let mut archive = zip::ZipArchive::new(std::fs::File::open(&source)?).or_import_error()?;
     let path = dir.path().join("legacy.colpkg");
     let mut writer = zip::ZipWriter::new(std::fs::File::create(&path)?);
     for index in 0..archive.len() {
-        let file = archive.by_index(index)?;
+        let file = archive.by_index(index).or_import_error()?;
         if file.name().unwrap() != "meta" {
-            writer.raw_copy_file(file)?;
+            writer.raw_copy_file(file).or_export_error(&path)?;
         }
     }
-    writer.finish()?;
+    writer.finish().or_export_error(&path)?;
     validate_colpkg(&path)?;
-    let offset = zip::ZipArchive::new(std::fs::File::open(&path)?)?
-        .by_name("collection.anki21")?
+    let offset = zip::ZipArchive::new(std::fs::File::open(&path)?)
+        .or_import_error()?
+        .by_name("collection.anki21")
+        .or_import_error()?
         .header_start();
     let mut file = std::fs::OpenOptions::new().write(true).open(&path)?;
     file.seek(SeekFrom::Start(offset))?;
