@@ -93,3 +93,18 @@ updates:
         patterns: ["*"]
     commit-message:
       prefix: "chore(deps)"
+
+  # ANKIQUEST: the submodules, each on the branch .gitmodules names. The
+  # strings are our own forks, so they need no cooldown.
+  - package-ecosystem: "gitsubmodule"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    cooldown:
+      default-days: 7
+      exclude: ["ftl/*"]
+    groups:
+      strings:
+        patterns: ["ftl/*"]
+    commit-message:
+      prefix: "chore(deps)"
