@@ -171,7 +171,12 @@ impl Collection {
         }
         let mut slots: HashMap<DeckId, (u32, u32)> = candidate_totals
             .keys()
-            .map(|scope| (*scope, gathered_counts(*scope, &candidate_totals, &limits, &totals)))
+            .map(|scope| {
+                (
+                    *scope,
+                    gathered_counts(*scope, &candidate_totals, &limits, &totals),
+                )
+            })
             .collect();
 
         // Gather each note's cards in every deck that holds at least one of
@@ -255,10 +260,8 @@ fn gathered_counts(
     totals: &SubtreeTotals,
 ) -> (u32, u32) {
     let limits = limits.get(&scope).copied().unwrap_or_default();
-    let (candidates_limited, candidates_new) = candidate_totals
-        .get(&scope)
-        .copied()
-        .unwrap_or_default();
+    let (candidates_limited, candidates_new) =
+        candidate_totals.get(&scope).copied().unwrap_or_default();
     let due_limited = totals.limited_reviews(scope);
     let due_new = totals.new_cards(scope);
     let gathered_limited = due_limited.min(limits.review);
@@ -301,8 +304,7 @@ impl SubtreeTotals {
             let mut total_limited = own_limited;
             let mut total_new = own_new;
             for child in &node.children {
-                let (child_limited, child_new) =
-                    add(child, counts, limited_reviews, new_cards);
+                let (child_limited, child_new) = add(child, counts, limited_reviews, new_cards);
                 total_limited += child_limited;
                 total_new += child_new;
             }
