@@ -107,9 +107,7 @@ const addPoint = (canvas: fabric.Canvas, options): void => {
         });
     }
 
-    const linePoints = [origX, origY, origX, origY];
-
-    const line = new fabric.Line(linePoints, {
+    const line = new fabric.Line([origX, origY, origX, origY], {
         strokeWidth: 2,
         fill: "#999999",
         stroke: "#999999",
@@ -188,7 +186,7 @@ const generatePolygon = (canvas: fabric.Canvas, pointsList): void => {
         canvas.remove(line);
     });
 
-    canvas.remove(activeShape).remove(activeLine);
+    canvas.remove(activeShape, activeLine);
 
     const polygon = new fabric.Polygon(points, {
         fill: SHAPE_MASK_COLOR,
@@ -246,7 +244,7 @@ export const removeUnfinishedPolygon = (canvas: fabric.Canvas): boolean => {
         // generatePolygon should've already removed points/lines and reset state
         return false;
     }
-    canvas.remove(activeShape).remove(activeLine);
+    canvas.remove(activeShape, activeLine);
     pointsList.forEach((point) => {
         canvas.remove(point);
     });

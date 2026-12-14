@@ -41,7 +41,7 @@ export const deleteItem = (canvas: fabric.Canvas): void => {
         canvas.remove(active);
         if (active instanceof fabric.ActiveSelection) {
             (active as fabric.ActiveSelection).getObjects().forEach((x) => canvas.remove(x));
-            canvas.discardActiveObject().renderAll();
+            canvas.discardActiveObject();
         }
     }
     redraw(canvas);
@@ -301,7 +301,9 @@ export const isPointerInBoundingBox = (pointer): boolean => {
 
 export const getBoundingBox = (): fabric.Rect | undefined => {
     const canvas: fabric.Canvas = globalThis.canvas;
-    return canvas.getObjects().find((obj) => obj.fill === "transparent");
+    return canvas.getObjects().find((obj): obj is fabric.Rect =>
+        obj instanceof fabric.Rect && obj.fill === "transparent"
+    );
 };
 
 export const getBoundingBoxSize = (): Size => {
