@@ -49,7 +49,7 @@ jobs:
           merge-multiple: true
 
       - name: Publish nightly
-        uses: AnkiQuest/Dev/.github/actions/nightly-release@master
+        uses: AnkiQuest/Infra/.github/actions/nightly-release@master
         with:
           tag: anki-nightly
           title: AnkiQuest-Anki nightly

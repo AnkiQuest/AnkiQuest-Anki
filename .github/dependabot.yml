@@ -81,15 +81,32 @@ updates:
     commit-message:
       prefix: "chore(ci)"
 
-  # ANKIQUEST: flake.lock, which pins AnkiQuest/Dev, the dev shell's toolchain.
+  # ANKIQUEST: flake.lock, which pins AnkiQuest/Infra, the dev shell's toolchain.
   - package-ecosystem: "nix"
     directory: "/"
     schedule:
       interval: "weekly"
     cooldown:
       default-days: 7
+      # AnkiQuest/Infra is our own, so it needs no cooldown.
+      exclude: ["ankiquest-dev"]
     groups:
       nix:
         patterns: ["*"]
+    commit-message:
+      prefix: "chore(deps)"
+
+  # ANKIQUEST: the submodules, each on the branch .gitmodules names. The
+  # strings are our own forks, so they need no cooldown.
+  - package-ecosystem: "gitsubmodule"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    cooldown:
+      default-days: 7
+      exclude: ["ftl/*"]
+    groups:
+      strings:
+        patterns: ["ftl/*"]
     commit-message:
       prefix: "chore(deps)"
