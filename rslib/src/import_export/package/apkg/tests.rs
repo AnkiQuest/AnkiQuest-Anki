@@ -248,7 +248,6 @@ fn fsrs_params_stripped_on_export_without_scheduling() {
 }
 
 #[test]
-<<<<<<< HEAD
 fn import_recognizes_an_exported_untouched_default_preset() -> Result<()> {
     let (mut source, directory) = open_fs_test_collection("default-preset-source");
     let config = source.storage.get_deck_config(DeckConfigId(1))?.unwrap();
@@ -380,8 +379,6 @@ fn import_keeps_cards_when_fsrs_repair_fails() -> Result<()> {
 }
 
 #[test]
-=======
->>>>>>> 90581f54fce86ecf869154df404fcfe4fda46e4c
 fn invalid_package_returns_import_error() {
     let (mut col, tempdir) = open_fs_test_collection("target");
     let apkg_path = tempdir.path().join("invalid.apkg");

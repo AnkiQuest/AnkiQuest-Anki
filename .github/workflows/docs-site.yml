@@ -6,11 +6,7 @@ on:
   push:
     branches: [master]
   pull_request:
-<<<<<<< HEAD
     branches: [master, mintlify-docs]
-=======
-    branches: [main, mintlify-docs]
->>>>>>> 90581f54fce86ecf869154df404fcfe4fda46e4c
     paths:
       - ".github/workflows/docs-site.yml"
       - "docs-site/**"
@@ -43,11 +39,7 @@ jobs:
 
       # Validation only: the job has a read-only token and no secrets.
       - name: Install Mintlify CLI
-<<<<<<< HEAD
         run: npm install -g mint # zizmor: ignore[adhoc-packages]
-=======
-        run: npm install -g mint
->>>>>>> 90581f54fce86ecf869154df404fcfe4fda46e4c
 
       - name: Test docs generation
         run: uv run python -m pytest tools/tests/test_mintlify_hooks.py

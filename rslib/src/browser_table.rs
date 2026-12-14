@@ -690,7 +690,6 @@ impl RowContext {
 }
 
 #[cfg(test)]
-<<<<<<< HEAD
 mod tests {
     use anki_proto::deck_config::deck_configs_for_update::current_deck::Limits;
     use anki_proto::deck_config::UpdateDeckConfigsMode;
@@ -873,8 +872,6 @@ mod tests {
 }
 
 #[cfg(test)]
-=======
->>>>>>> 90581f54fce86ecf869154df404fcfe4fda46e4c
 mod test {
     use super::*;
 
