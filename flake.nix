@@ -8,7 +8,7 @@
     # The dev shells, formatter and pinned toolchains of every AnkiQuest
     # repository.
     ankiquest-dev = {
-      url = "github:AnkiQuest/Dev";
+      url = "github:AnkiQuest/Infra";
       inputs.nixpkgs.follows = "nixpkgs";
     };
   };
@@ -22,7 +22,7 @@
   in {
     inherit (ankiquest-dev) formatter;
 
-    # AnkiQuest/Dev's anki shell: Rust as rust-toolchain.toml pins it and the
+    # AnkiQuest/Infra's anki shell: Rust as rust-toolchain.toml pins it and the
     # tools ./ninja and just use.
     devShells = forAllSystems (system: {
       default = ankiquest-dev.devShells.${system}.anki;

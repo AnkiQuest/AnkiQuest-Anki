@@ -14,6 +14,7 @@ use unicase::UniCase;
 use super::counts::ScopedDueCounts;
 use super::limits::remaining_limits_map;
 use super::limits::RemainingLimits;
+use super::siblings::add_buried_scopes;
 use super::DueCounts;
 use crate::ops::OpOutput;
 use crate::prelude::*;
@@ -406,7 +407,7 @@ impl Collection {
                 }
             }
             self.rwkv_offline_before_deck_counts();
-            let scoped_counts =
+            let mut scoped_counts =
                 self.rwkv_review_queue_counts(&counts, &decks_map, &dconf, timing_at_stamp)?;
             let rwkv_instant_scopes: HashSet<DeckId> = scoped_counts
                 .keys()
@@ -419,6 +420,17 @@ impl Collection {
                         .is_some_and(|config| config.inner.rwkv_review_instant_order_enabled)
                 })
                 .collect();
+            // Studying a deck buries siblings, so each deck where that
+            // changes a count gets its own counts, as RWKV scopes do.
+            let buried = self.buried_siblings(
+                &tree,
+                &decks_map,
+                &dconf,
+                &counts,
+                timing_at_stamp,
+                new_cards_ignore_review_limit,
+            )?;
+            add_buried_scopes(&tree, &counts, &mut scoped_counts, &buried);
             add_counts(&mut tree, &counts);
             let limits = remaining_limits_map(
                 decks_map.values(),
@@ -1528,6 +1540,125 @@ mod test {
         col.storage.remove_deck(missing_parent.id)?;
 
         let _ = col.deck_tree(Some(timing.now))?;
+        Ok(())
+    }
+
+    /// The deck list and the study screen must show the same counts for a
+    /// deck. Sibling burying is applied by the queue builder, so the deck
+    /// list has to apply it as well.
+    #[test]
+    fn deck_tree_counts_match_queue_with_buried_siblings() -> Result<()> {
+        use crate::tests::CardAdder;
+
+        for (bury_new, bury_reviews) in [(true, true), (true, false), (false, true)] {
+            let mut col = Collection::new();
+            col.update_default_deck_config(|config| {
+                config.bury_new = bury_new;
+                config.bury_reviews = bury_reviews;
+            });
+            // two-way notes: both directions due, a review with a new sibling,
+            // and plain new and review cards
+            for _ in 0..3 {
+                CardAdder::new()
+                    .siblings(2)
+                    .due_dates(["0", "0"])
+                    .add(&mut col);
+                CardAdder::new().siblings(2).due_dates(["0"]).add(&mut col);
+                CardAdder::new().siblings(2).add(&mut col);
+                CardAdder::new().due_dates(["0"]).add(&mut col);
+            }
+
+            let tree = col.deck_tree(Some(TimestampSecs::now()))?;
+            let node = get_deck_in_tree(tree, DeckId(1)).unwrap();
+            let queue = col.build_queues(DeckId(1))?.counts();
+            assert_eq!(
+                (
+                    node.new_count as usize,
+                    node.learn_count as usize,
+                    node.review_count as usize
+                ),
+                (queue.new, queue.learning, queue.review),
+                "bury_new={bury_new} bury_reviews={bury_reviews}"
+            );
+        }
+        Ok(())
+    }
+
+    /// A review the daily limit keeps out buries nothing: the queue never
+    /// considers it, so the new sibling it would have buried stays.
+    #[test]
+    fn deck_tree_counts_match_queue_when_the_review_limit_hides_a_sibling() -> Result<()> {
+        use crate::tests::CardAdder;
+
+        let mut col = Collection::new();
+        col.set_config_bool(BoolKey::NewCardsIgnoreReviewLimit, true, false)?;
+        col.update_default_deck_config(|config| {
+            config.bury_new = true;
+            config.reviews_per_day = 0;
+        });
+        CardAdder::new().siblings(2).due_dates(["0"]).add(&mut col);
+
+        let deck = DeckId(1);
+        let queue = col.build_queues(deck)?.counts();
+        let tree = col.deck_tree(Some(TimestampSecs::now()))?;
+        let node = get_deck_in_tree(tree, deck).unwrap();
+        assert_eq!(
+            (node.new_count as usize, node.review_count as usize),
+            (queue.new, queue.review)
+        );
+        assert_eq!(queue.new, 1);
+        Ok(())
+    }
+
+    /// Siblings split across subdecks are buried only when their common
+    /// parent is studied. Each deck's count must match its own queue, with
+    /// and without a binding daily limit.
+    #[test]
+    fn deck_tree_counts_match_queue_with_siblings_across_subdecks() -> Result<()> {
+        use crate::tests::CardAdder;
+
+        for new_per_day in [2, 20] {
+            let mut col = Collection::new();
+            col.update_default_deck_config(|config| {
+                config.bury_new = true;
+                config.bury_reviews = true;
+                config.bury_interday_learning = true;
+                config.new_per_day = new_per_day;
+            });
+            let parent = col.get_or_create_normal_deck("Words")?;
+            let left = col.get_or_create_normal_deck("Words::Read")?;
+            let right = col.get_or_create_normal_deck("Words::Write")?;
+            for due_dates in [["0", "0"], ["0", ""], ["", ""]] {
+                for _ in 0..2 {
+                    let cards = CardAdder::new()
+                        .siblings(2)
+                        .deck(left.id)
+                        .due_dates(due_dates)
+                        .add(&mut col);
+                    col.set_deck(&[cards[1].id], right.id)?;
+                    CardAdder::new()
+                        .siblings(2)
+                        .deck(right.id)
+                        .due_dates(due_dates)
+                        .add(&mut col);
+                }
+            }
+
+            for deck in [parent.id, left.id, right.id] {
+                let tree = col.deck_tree(Some(TimestampSecs::now()))?;
+                let node = get_deck_in_tree(tree, deck).unwrap();
+                let queue = col.build_queues(deck)?.counts();
+                assert_eq!(
+                    (
+                        node.new_count as usize,
+                        node.learn_count as usize,
+                        node.review_count as usize
+                    ),
+                    (queue.new, queue.learning, queue.review),
+                    "deck={deck} new_per_day={new_per_day}"
+                );
+            }
+        }
         Ok(())
     }
 }

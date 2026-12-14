@@ -1368,7 +1368,7 @@ dependencies = [
 [[package]]
 name = "fsrs"
 version = "7.0.0"
-source = "git+https://github.com/open-spaced-repetition/fsrs-rs.git?rev=e5d5a43b76df4fcc550247203ac53627d0720599#e5d5a43b76df4fcc550247203ac53627d0720599"
+source = "git+https://github.com/open-spaced-repetition/fsrs-rs.git?rev=d06925898dd8e6a341f4071c68e609bb260517ab#d06925898dd8e6a341f4071c68e609bb260517ab"
 dependencies = [
  "bytemuck",
  "itertools 0.15.0",
@@ -4427,7 +4427,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "32497e9a4c7b38532efcdebeef879707aa9f794296a4f0244f6f69e9bc8574bd"
 dependencies = [
  "fastrand",
- "getrandom 0.4.2",
+ "getrandom 0.3.3",
  "once_cell",
  "rustix",
  "windows-sys 0.61.2",
