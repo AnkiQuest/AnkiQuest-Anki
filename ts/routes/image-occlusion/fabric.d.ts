@@ -1,12 +1,10 @@
-export {};
+import "fabric";
 
-declare global {
-    namespace fabric {
-        interface Object {
-            id: string;
-            ordinal: number;
-            /** a custom property set on groups in the ungrouping routine to avoid adding a spurious undo entry */
-            destroyed: boolean;
-        }
+declare module "fabric" {
+    interface FabricObject {
+        id: string;
+        ordinal: number;
+        /** Ungrouping must not create an extra undo entry. */
+        destroyed: boolean;
     }
 }

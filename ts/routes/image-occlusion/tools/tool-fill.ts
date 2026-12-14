@@ -1,7 +1,7 @@
 // Copyright: Anki Software, LLC and contributors
 // License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
 
-import { fabric } from "fabric";
+import * as fabric from "fabric";
 
 import { get, type Readable } from "svelte/store";
 import { stopDraw } from "./lib";

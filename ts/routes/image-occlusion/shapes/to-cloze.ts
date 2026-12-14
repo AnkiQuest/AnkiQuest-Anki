@@ -1,7 +1,7 @@
 // Copyright: Anki Software, LLC and contributors
 // License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
 
-import { fabric } from "fabric";
+import * as fabric from "fabric";
 import { cloneDeep } from "lodash-es";
 
 import { getBoundingBoxSize } from "../tools/lib";
@@ -123,8 +123,8 @@ export function baseShapesFromFabric(): ShapeOrShapes[] {
 /** Convert a single Fabric object/group to one or more BaseShapes. */
 function fabricObjectToBaseShapeOrShapes(
     size: Size,
-    object: fabric.Object,
-    parentObject?: fabric.Object,
+    object: fabric.FabricObject,
+    parentObject?: fabric.FabricObject,
 ): ShapeOrShapes | null {
     let shape: Shape;
 
@@ -133,8 +133,8 @@ function fabricObjectToBaseShapeOrShapes(
     const cloned = cloneDeep(object);
     if (parentObject) {
         const scaling = parentObject.getObjectScaling();
-        cloned.width = cloned.width! * scaling.scaleX;
-        cloned.height = cloned.height! * scaling.scaleY;
+        cloned.width = cloned.width! * scaling.x;
+        cloned.height = cloned.height! * scaling.y;
     }
 
     switch (object.type) {

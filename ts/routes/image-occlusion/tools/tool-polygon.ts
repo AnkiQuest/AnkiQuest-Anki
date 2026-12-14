@@ -1,7 +1,7 @@
 // Copyright: Anki Software, LLC and contributors
 // License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
 
-import { fabric } from "fabric";
+import * as fabric from "fabric";
 import { get } from "svelte/store";
 
 import { opacityStateStore } from "../store";
@@ -43,7 +43,7 @@ export const drawPolygon = (canvas: fabric.Canvas): void => {
         }
 
         if (activeLine && activeLine.class === "line") {
-            const pointer = canvas.getPointer(options.e);
+            const pointer = canvas.getScenePoint(options.e);
             activeLine.set({
                 x2: pointer.x,
                 y2: pointer.y,
@@ -77,7 +77,7 @@ const toggleDrawPolygon = (canvas: fabric.Canvas): void => {
 };
 
 const addPoint = (canvas: fabric.Canvas, options): void => {
-    const pointer = canvas.getPointer(options.e);
+    const pointer = canvas.getScenePoint(options.e);
     const origX = pointer.x;
     const origY = pointer.y;
 
@@ -124,7 +124,7 @@ const addPoint = (canvas: fabric.Canvas, options): void => {
     line["class"] = "line";
 
     if (activeShape) {
-        const pointer = canvas.getPointer(options.e);
+        const pointer = canvas.getScenePoint(options.e);
         const points = activeShape.get("points");
         points.push({
             x: pointer.x,

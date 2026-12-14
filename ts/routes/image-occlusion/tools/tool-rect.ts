@@ -1,7 +1,7 @@
 // Copyright: Anki Software, LLC and contributors
 // License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
 
-import { fabric } from "fabric";
+import * as fabric from "fabric";
 import { get } from "svelte/store";
 
 import { opacityStateStore } from "../store";
@@ -21,7 +21,7 @@ export const drawRectangle = (canvas: fabric.Canvas): void => {
         }
         isDown = true;
 
-        const pointer = canvas.getPointer(o.e);
+        const pointer = canvas.getScenePoint(o.e);
         origX = pointer.x;
         origY = pointer.y;
 
@@ -62,7 +62,7 @@ export const drawRectangle = (canvas: fabric.Canvas): void => {
         if (!isDown) {
             return;
         }
-        const pointer = canvas.getPointer(o.e);
+        const pointer = canvas.getScenePoint(o.e);
         const x = pointer.x;
         const y = pointer.y;
 

@@ -1705,13 +1705,6 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@types/fabric@npm:^5.3.7":
-  version: 5.3.9
-  resolution: "@types/fabric@npm:5.3.9"
-  checksum: 10c0/fc3befd764675dd7e2bb4dc817d8a67e7dff0f57cb1eb1a3ca04bdb6ab5acd25d9c1c586b64a0b91e6d61f0350f805c569b60578e0148e97037f279da2fe1695
-  languageName: node
-  linkType: hard
-
 "@types/geojson@npm:*":
   version: 7946.0.14
   resolution: "@types/geojson@npm:7946.0.14"
@@ -2132,7 +2125,6 @@ __metadata:
     "@types/codemirror": "npm:^5.60.0"
     "@types/d3": "npm:^7.0.0"
     "@types/diff": "npm:^5.0.0"
-    "@types/fabric": "npm:^5.3.7"
     "@types/jquery": "npm:^3.5.0"
     "@types/jqueryui": "npm:^1.12.24"
     "@types/lodash-es": "npm:^4.17.4"
