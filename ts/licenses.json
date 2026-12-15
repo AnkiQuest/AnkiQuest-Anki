@@ -412,19 +412,12 @@
         "path": "node_modules/d3-scale",
         "licenseFile": "node_modules/d3-scale/LICENSE"
     },
-    "d3-selection@3.0.0": {
+    "d3-selection@3.0.1": {
         "licenses": "ISC",
         "repository": "https://github.com/d3/d3-selection",
         "publisher": "Mike Bostock",
         "path": "node_modules/d3-selection",
         "licenseFile": "node_modules/d3-selection/LICENSE"
-    },
-    "d3-selection@3.0.1": {
-        "licenses": "ISC",
-        "repository": "https://github.com/d3/d3-selection",
-        "publisher": "Mike Bostock",
-        "path": "node_modules/d3/node_modules/d3-selection",
-        "licenseFile": "node_modules/d3/node_modules/d3-selection/LICENSE"
     },
     "d3-shape@3.2.1": {
         "licenses": "ISC",
@@ -475,19 +468,12 @@
         "path": "node_modules/d3/node_modules/d3-timer",
         "licenseFile": "node_modules/d3/node_modules/d3-timer/LICENSE"
     },
-    "d3-transition@3.0.1": {
+    "d3-transition@3.0.2": {
         "licenses": "ISC",
         "repository": "https://github.com/d3/d3-transition",
         "publisher": "Mike Bostock",
         "path": "node_modules/d3-transition",
         "licenseFile": "node_modules/d3-transition/LICENSE"
-    },
-    "d3-transition@3.0.2": {
-        "licenses": "ISC",
-        "repository": "https://github.com/d3/d3-transition",
-        "publisher": "Mike Bostock",
-        "path": "node_modules/d3/node_modules/d3-transition",
-        "licenseFile": "node_modules/d3/node_modules/d3-transition/LICENSE"
     },
     "d3-zoom@3.0.1": {
         "licenses": "ISC",
@@ -1051,4 +1037,3 @@
         "licenseFile": "node_modules/xmlchars/LICENSE"
     }
 }
-
