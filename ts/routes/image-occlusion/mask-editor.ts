@@ -20,6 +20,7 @@ import { showToast } from "./toast-utils.svelte";
 import { addShapesToCanvasFromCloze } from "./tools/add-from-cloze";
 import {
     enableSelectable,
+    enableUniformScaling,
     makeMaskTransparent,
     makeShapesRemainInCanvas,
     moveShapeToCanvasBoundaries,
@@ -117,11 +118,24 @@ function initCanvas(): fabric.Canvas {
     fabric.Group.ownDefaults.subTargetCheck = true;
     canvas.uniformScaling = false;
     canvas.uniScaleKey = null;
-    // disable rotation when selecting
-    canvas.on("selection:created", () => {
+
+    const containsText = (obj: fabric.FabricObject): boolean =>
+        obj instanceof fabric.IText
+        || (obj instanceof fabric.Group && obj.getObjects().some(containsText));
+
+    const onSelection = () => {
         const g = canvas.getActiveObject();
-        if (g && g instanceof fabric.Group) { g.setControlsVisibility({ mtr: false }); }
-    });
+        if (!(g instanceof fabric.Group)) { return; }
+        // disable rotation when selecting
+        g.setControlsVisibility({ mtr: false });
+        // lock aspect ratio if any text object is selected
+        if (g.getObjects().some(containsText)) {
+            enableUniformScaling(canvas, g);
+        }
+    };
+
+    canvas.on("selection:created", onSelection);
+    canvas.on("selection:updated", onSelection);
     canvas.on("object:modified", (evt) => {
         if (evt.target instanceof fabric.Polygon) {
             modifiedPolygon(canvas, evt.target);

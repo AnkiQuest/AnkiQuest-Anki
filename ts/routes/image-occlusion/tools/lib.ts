@@ -138,6 +138,10 @@ export const moveShapeToCanvasBoundaries = (canvas: fabric.Canvas, boundingBox: 
         if (!activeObject) {
             return;
         }
+        if (activeObject instanceof fabric.ActiveSelection) {
+            setShapePosition(boundingBox, activeObject);
+            return;
+        }
         if (activeObject.type === "rect") {
             modifiedRectangle(boundingBox, activeObject);
         }
