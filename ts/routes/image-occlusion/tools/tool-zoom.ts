@@ -4,7 +4,7 @@
 // https://codepen.io/amsunny/pen/XWGLxye
 // canvas.viewportTransform = [ scaleX, skewX, skewY, scaleY, translateX, translateY ]
 
-import type { fabric } from "fabric";
+import type * as fabric from "fabric";
 import Hammer from "hammerjs";
 
 import type { Size } from "../types";
@@ -38,7 +38,7 @@ export const disablePan = (canvas: fabric.Canvas) => {
 export const zoomIn = (canvas: fabric.Canvas): void => {
     let zoom = canvas.getZoom();
     zoom = Math.min(maxScale, zoom * 1.1);
-    canvas.zoomToPoint({ x: canvas.width! / 2, y: canvas.height! / 2 }, zoom);
+    canvas.zoomToPoint(canvas.getCenterPoint(), zoom);
     constrainBoundsAroundBgImage(canvas);
     redraw(canvas);
 };
@@ -46,7 +46,7 @@ export const zoomIn = (canvas: fabric.Canvas): void => {
 export const zoomOut = (canvas): void => {
     let zoom = canvas.getZoom();
     zoom = Math.max(minScale, zoom / 1.1);
-    canvas.zoomToPoint({ x: canvas.width / 2, y: canvas.height / 2 }, zoom / 1.1);
+    canvas.zoomToPoint(canvas.getCenterPoint(), zoom / 1.1);
     constrainBoundsAroundBgImage(canvas);
     redraw(canvas);
 };
@@ -60,7 +60,7 @@ export const zoomReset = (canvas: fabric.Canvas): void => {
 const zoomResetInner = (canvas: fabric.Canvas): void => {
     fitCanvasVptScale(canvas);
     const vpt = canvas.viewportTransform!;
-    canvas.zoomToPoint({ x: canvas.width! / 2, y: canvas.height! / 2 }, vpt[0]);
+    canvas.zoomToPoint(canvas.getCenterPoint(), vpt[0]);
 };
 
 export const enablePinchZoom = (canvas: fabric.Canvas) => {
@@ -68,7 +68,7 @@ export const enablePinchZoom = (canvas: fabric.Canvas) => {
     hammer.get("pinch").set({ enable: true });
     hammer.on("pinchin pinchout", ev => {
         currentScale = Math.min(Math.max(minScale, ev.scale * zoomScale), maxScale);
-        canvas.zoomToPoint({ x: canvas.width! / 2, y: canvas.height! / 2 }, currentScale);
+        canvas.zoomToPoint(canvas.getCenterPoint(), currentScale);
         constrainBoundsAroundBgImage(canvas);
         redraw(canvas);
     });
@@ -98,7 +98,7 @@ const onMouseWheel = (opt) => {
     let zoom = canvas.getZoom();
     zoom *= 0.999 ** delta;
     zoom = Math.max(minScale, Math.min(zoom, maxScale));
-    canvas.zoomToPoint({ x: opt.pointer.x, y: opt.pointer.y }, zoom);
+    canvas.zoomToPoint(opt.viewportPoint, zoom);
     opt.e.preventDefault();
     opt.e.stopPropagation();
     constrainBoundsAroundBgImage(canvas);
@@ -209,8 +209,7 @@ export const constrainBoundsAroundBgImage = (canvas: fabric.Canvas) => {
 export const setCanvasSize = (canvas: fabric.Canvas) => {
     const container = document.querySelector<HTMLElement>(".editor-main")!;
     const rect = container.getBoundingClientRect();
-    canvas.setWidth(container.clientWidth);
-    canvas.setHeight(window.innerHeight - rect.top);
+    canvas.setDimensions({ width: container.clientWidth, height: window.innerHeight - rect.top });
     redraw(canvas);
 };
 
@@ -221,9 +220,9 @@ const fitCanvasVptScale = (canvas: fabric.Canvas) => {
 
     const boundingBoxWidth = boundingBox.width * canvas.getZoom();
     const boundingBoxHeight = boundingBox.height * canvas.getZoom();
-    const center = canvas.getCenter();
-    const translateX = center.left - (boundingBoxWidth / 2);
-    const translateY = center.top - (boundingBoxHeight / 2);
+    const center = canvas.getCenterPoint();
+    const translateX = center.x - (boundingBoxWidth / 2);
+    const translateY = center.y - (boundingBoxHeight / 2);
 
     vpt[0] = ratio;
     vpt[3] = ratio;

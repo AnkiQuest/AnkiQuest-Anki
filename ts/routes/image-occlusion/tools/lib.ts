@@ -1,7 +1,7 @@
 // Copyright: Anki Software, LLC and contributors
 // License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
 
-import { fabric } from "fabric";
+import * as fabric from "fabric";
 import { get } from "svelte/store";
 
 import { opacityStateStore, saveNeededStore } from "../store";
@@ -14,8 +14,6 @@ export const TEXT_FONT_FAMILY = "Arial";
 export const TEXT_PADDING = 5;
 export const TEXT_FONT_SIZE = 40;
 export const TEXT_COLOR = "#000000";
-
-let _clipboard;
 
 export const stopDraw = (canvas: fabric.Canvas): void => {
     canvas.off("mouse:down");
@@ -41,30 +39,41 @@ export const deleteItem = (canvas: fabric.Canvas): void => {
     const active = canvas.getActiveObject();
     if (active) {
         canvas.remove(active);
-        if (active.type == "activeSelection") {
+        if (active instanceof fabric.ActiveSelection) {
             (active as fabric.ActiveSelection).getObjects().forEach((x) => canvas.remove(x));
-            canvas.discardActiveObject().renderAll();
+            canvas.discardActiveObject();
         }
     }
     redraw(canvas);
 };
 
-export const duplicateItem = (canvas: fabric.Canvas): void => {
-    if (!canvas.getActiveObject()) {
+export const duplicateItem = async (canvas: fabric.Canvas): Promise<void> => {
+    const active = canvas.getActiveObject();
+    if (!active) {
         return;
     }
-    copyItem(canvas);
-    pasteItem(canvas);
+    const copy = await active.clone(["id", "ordinal"]);
+    if (canvas.disposed || canvas.getActiveObject() !== active) {
+        return;
+    }
+    canvas.discardActiveObject();
+    copy.set({ left: copy.left + 10, top: copy.top + 10, evented: true });
+    if (copy instanceof fabric.ActiveSelection) {
+        copy.canvas = canvas;
+        copy.forEachObject((item) => canvas.add(item));
+        copy.setCoords();
+    } else {
+        canvas.add(copy);
+    }
+    canvas.setActiveObject(copy);
+    redraw(canvas);
 };
 
 export const groupShapes = (canvas: fabric.Canvas): void => {
-    if (
-        canvas.getActiveObject()?.type !== "activeSelection"
-    ) {
+    const activeObject = canvas.getActiveObject();
+    if (!(activeObject instanceof fabric.ActiveSelection)) {
         return;
     }
-
-    const activeObject = canvas.getActiveObject() as fabric.ActiveSelection;
     const items = activeObject.getObjects();
 
     let minOrdinal: number | undefined = Math.min(...items.map((item) => item.ordinal));
@@ -74,9 +83,12 @@ export const groupShapes = (canvas: fabric.Canvas): void => {
         item.set({ opacity: 1, ordinal: minOrdinal });
     });
 
-    activeObject.toGroup().set({
-        opacity: get(opacityStateStore) ? 0.4 : 1,
-    }).setControlsVisibility({ mtr: false });
+    canvas.discardActiveObject();
+    const group = new fabric.Group(items, { opacity: get(opacityStateStore) ? 0.4 : 1 });
+    group.setControlsVisibility({ mtr: false });
+    canvas.remove(...items);
+    canvas.add(group);
+    canvas.setActiveObject(group);
 
     redraw(canvas);
 };
@@ -89,8 +101,8 @@ export const unGroupShapes = (canvas: fabric.Canvas): void => {
     }
 
     const group = canvas.getActiveObject() as fabric.Group;
-    const items = group.getObjects();
-    group._restoreObjectsState();
+    canvas.discardActiveObject();
+    const items = group.removeAll();
     group.destroyed = true;
 
     items.forEach((item) => {
@@ -103,52 +115,6 @@ export const unGroupShapes = (canvas: fabric.Canvas): void => {
 
     canvas.remove(group);
     redraw(canvas);
-};
-
-const copyItem = (canvas: fabric.Canvas): void => {
-    const activeObject = canvas.getActiveObject();
-    if (!activeObject) {
-        return;
-    }
-
-    // clone what are you copying since you
-    // may want copy and paste on different moment.
-    // and you do not want the changes happened
-    // later to reflect on the copy.
-    activeObject.clone(function(cloned) {
-        _clipboard = cloned;
-    });
-};
-
-const pasteItem = (canvas: fabric.Canvas): void => {
-    // clone again, so you can do multiple copies.
-    _clipboard.clone(function(clonedObj) {
-        canvas.discardActiveObject();
-
-        clonedObj.set({
-            left: clonedObj.left + 10,
-            top: clonedObj.top + 10,
-            evented: true,
-        });
-
-        if (clonedObj.type === "activeSelection") {
-            // active selection needs a reference to the canvas.
-            clonedObj.canvas = canvas;
-            clonedObj.forEachObject(function(obj) {
-                canvas.add(obj);
-            });
-
-            // this should solve the unselectability
-            clonedObj.setCoords();
-        } else {
-            canvas.add(clonedObj);
-        }
-
-        _clipboard.top += 10;
-        _clipboard.left += 10;
-        canvas.setActiveObject(clonedObj);
-        redraw(canvas);
-    });
 };
 
 export const makeMaskTransparent = (
@@ -190,7 +156,7 @@ export const moveShapeToCanvasBoundaries = (canvas: fabric.Canvas, boundingBox: 
 
 const modifiedRectangle = (
     boundingBox: fabric.Rect,
-    object: fabric.Object,
+    object: fabric.FabricObject,
 ): void => {
     const newWidth = object.width! * object.scaleX!;
     const newHeight = object.height! * object.scaleY!;
@@ -224,15 +190,15 @@ const modifiedEllipse = (
     setShapePosition(boundingBox, object);
 };
 
-const modifiedText = (boundingBox: fabric.Rect, object: fabric.Object): void => {
+const modifiedText = (boundingBox: fabric.Rect, object: fabric.FabricObject): void => {
     setShapePosition(boundingBox, object);
 };
 
 const setShapePosition = (
     boundingBox: fabric.Rect,
-    object: fabric.Object,
+    object: fabric.FabricObject,
 ): void => {
-    const { left, top, width, height } = object.getBoundingRect(true);
+    const { left, top, width, height } = object.getBoundingRect();
 
     if (left < 0) {
         object.set({ left: Math.max(object.left! - left, 0) });
@@ -251,7 +217,7 @@ const setShapePosition = (
     saveNeededStore.set(true);
 };
 
-export function enableUniformScaling(canvas: fabric.Canvas, obj: fabric.Object): void {
+export function enableUniformScaling(canvas: fabric.Canvas, obj: fabric.FabricObject): void {
     obj.setControlsVisibility({ mb: false, ml: false, mt: false, mr: false });
     let timer: number;
     obj.on("scaling", (e) => {
@@ -266,7 +232,7 @@ export function enableUniformScaling(canvas: fabric.Canvas, obj: fabric.Object):
     });
 }
 
-export function addBorder(obj: fabric.Object): void {
+export function addBorder(obj: fabric.FabricObject): void {
     obj.stroke = BORDER_COLOR;
     obj.strokeWidth = 1;
     obj.strokeUniform = true;
@@ -287,10 +253,7 @@ export const makeShapesRemainInCanvas = (canvas: fabric.Canvas, boundingBox: fab
     canvas.on("object:moving", function(e) {
         const obj = e.target!;
 
-        const { left: objBbLeft, top: objBbTop, width: objBbWidth, height: objBbHeight } = obj.getBoundingRect(
-            true,
-            true,
-        );
+        const { left: objBbLeft, top: objBbTop, width: objBbWidth, height: objBbHeight } = obj.getBoundingRect();
 
         if (objBbWidth > boundingBox.width! || objBbHeight > boundingBox.height!) {
             return;
@@ -342,11 +305,13 @@ export const isPointerInBoundingBox = (pointer): boolean => {
 
 export const getBoundingBox = (): fabric.Rect | undefined => {
     const canvas: fabric.Canvas = globalThis.canvas;
-    return canvas.getObjects().find((obj) => obj.fill === "transparent");
+    return canvas.getObjects().find((obj): obj is fabric.Rect =>
+        obj instanceof fabric.Rect && obj.fill === "transparent"
+    );
 };
 
 export const getBoundingBoxSize = (): Size => {
-    const boundingBoxSize = getBoundingBox()?.getBoundingRect(true);
+    const boundingBoxSize = getBoundingBox()?.getBoundingRect();
     if (boundingBoxSize) {
         return { width: boundingBoxSize.width, height: boundingBoxSize.height };
     }
