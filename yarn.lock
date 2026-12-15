@@ -1620,11 +1620,11 @@ __metadata:
   linkType: hard
 
 "@types/node@npm:^22":
-  version: 22.15.34
-  resolution: "@types/node@npm:22.15.34"
+  version: 22.20.7
+  resolution: "@types/node@npm:22.20.7"
   dependencies:
     undici-types: "npm:~6.21.0"
-  checksum: 10c0/fb6a6b36daaa1b484aaba3d33b4d1e7b37ea993e29f20b7a676affa76ed6ff6acd2ded4d5003469bc8dbc815b3d224533b4560896037ef6d5b5d552721ab7d57
+  checksum: 10c0/f8c37287f51bab167d2698cad9ddc0817d42f18daad60a5145b54d83bda14a6916b0cb6528df31b151546140d8982026f587be1efe73f54c7eec2bc92986c05b
   languageName: node
   linkType: hard
 
@@ -1963,7 +1963,7 @@ __metadata:
     fabric: "npm:^7.4.0"
     hammerjs: "npm:^2.0.10"
     intl-pluralrules: "npm:^2.0.0"
-    jquery: "npm:^3.5.1"
+    jquery: "npm:^3.8.0"
     jquery-ui-dist: "npm:^1.12.1"
     license-checker-rseidelsohn: "npm:=4.4.2"
     lodash-es: "npm:^4.18.1"
@@ -3836,8 +3836,8 @@ __metadata:
   linkType: hard
 
 "eslint-plugin-svelte@npm:^2":
-  version: 2.46.0
-  resolution: "eslint-plugin-svelte@npm:2.46.0"
+  version: 2.46.1
+  resolution: "eslint-plugin-svelte@npm:2.46.1"
   dependencies:
     "@eslint-community/eslint-utils": "npm:^4.4.0"
     "@jridgewell/sourcemap-codec": "npm:^1.4.15"
@@ -3856,7 +3856,7 @@ __metadata:
   peerDependenciesMeta:
     svelte:
       optional: true
-  checksum: 10c0/4d484183e29e6e6d2c85e91672e024b88b31d1bf98476e40379577b2e6c1d93f8676df11a4210864260fd7f23d14a1b7e80bb4a6bfba31324b78d88ee13cb81f
+  checksum: 10c0/48fd6c792615c534b505e5ef4616034da71af3892e5895de0b3802cdef03819e43716f36442137233a734726385a66ed8a01c08ff4c0496eaab1bb8bfbbc07c0
   languageName: node
   linkType: hard
 
@@ -5096,10 +5096,10 @@ __metadata:
   languageName: node
   linkType: hard
 
-"jquery@npm:>=1.8.0 <4.0.0, jquery@npm:^3.5.1":
-  version: 3.7.1
-  resolution: "jquery@npm:3.7.1"
-  checksum: 10c0/808cfbfb758438560224bf26e17fcd5afc7419170230c810dd11f5c1792e2263e2970cca8d659eb84fcd9acc301edb6d310096e450277d54be4f57071b0c82d9
+"jquery@npm:>=1.8.0 <4.0.0, jquery@npm:^3.8.0":
+  version: 3.8.0
+  resolution: "jquery@npm:3.8.0"
+  checksum: 10c0/e9e8b764042dd19adcfadb311b01d4d77a8c0094b70fd54c9310ed692d6aad0b5ffd1ad3759a8b453117c57327f33a15829b66dbff37c9ed446d8c06e1169cb0
   languageName: node
   linkType: hard
 
