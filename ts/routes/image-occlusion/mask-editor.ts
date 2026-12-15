@@ -4,7 +4,7 @@
 import { protoBase64 } from "@bufbuild/protobuf";
 import { getImageForOcclusion, getImageOcclusionNote } from "@generated/backend";
 import * as tr from "@generated/ftl";
-import { fabric } from "fabric";
+import * as fabric from "fabric";
 import { get } from "svelte/store";
 
 import { optimumCssSizeForCanvas } from "./canvas-scale";
@@ -101,26 +101,25 @@ function initCanvas(): fabric.Canvas {
     tagsWritable.set([]);
     globalThis.canvas = canvas;
     undoStack.setCanvas(canvas);
-    // find object per-pixel basis rather than according to bounding box,
-    // allow click through transparent area
-    fabric.Object.prototype.perPixelTargetFind = true;
-    // Disable uniform scaling
+    // Stored clozes use the upper left corner. Fabric 7 defaults to the center.
+    Object.assign(fabric.FabricObject.ownDefaults, {
+        originX: "left",
+        originY: "top",
+        perPixelTargetFind: true,
+        objectCaching: false,
+        transparentCorners: false,
+        cornerStyle: "circle",
+        cornerStrokeColor: "#000000",
+        padding: 8,
+        snapAngle: 360,
+        snapThreshold: 3,
+    });
+    fabric.FabricObject.customProperties = ["id", "ordinal"];
+    fabric.Group.ownDefaults.subTargetCheck = true;
     canvas.uniformScaling = false;
-    canvas.uniScaleKey = "none";
-    // disable object caching
-    fabric.Object.prototype.objectCaching = false;
-    // add a border to corner to handle blend of control
-    fabric.Object.prototype.transparentCorners = false;
-    fabric.Object.prototype.cornerStyle = "circle";
-    fabric.Object.prototype.cornerStrokeColor = "#000000";
-    fabric.Object.prototype.padding = 8;
-    // snap rotation around 0 by +-3deg
-    fabric.Object.prototype.snapAngle = 360;
-    fabric.Object.prototype.snapThreshold = 3;
-    // populate canvas.targets with subtargets during mouse events
-    fabric.Group.prototype.subTargetCheck = true;
+    canvas.uniScaleKey = null;
 
-    const containsText = (obj: fabric.Object): boolean =>
+    const containsText = (obj: fabric.FabricObject): boolean =>
         obj instanceof fabric.IText
         || (obj instanceof fabric.Group && obj.getObjects().some(containsText));
 

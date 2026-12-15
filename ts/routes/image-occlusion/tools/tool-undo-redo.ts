@@ -2,7 +2,7 @@
 // License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
 
 import * as tr from "@generated/ftl";
-import { fabric } from "fabric";
+import * as fabric from "fabric";
 import { writable } from "svelte/store";
 
 import { mdiRedo, mdiUndo } from "#lib/components/icons.js";
@@ -23,7 +23,7 @@ type UndoState = {
 
 const shapeType = ["rect", "ellipse", "i-text", "group"];
 
-const validShape = (shape: fabric.Object): boolean => {
+const validShape = (shape: fabric.FabricObject): boolean => {
     if (shape.width! <= 5 || shape.height! <= 5) {
         return false;
     }
@@ -81,19 +81,24 @@ class UndoStack {
         });
     }
 
-    private updateCanvas(): void {
+    private async updateCanvas(): Promise<void> {
+        const canvas = this.canvas;
+        if (!canvas) {
+            return;
+        }
         this.locked = true;
-        this.canvas?.loadFromJSON(this.stack[this.index], () => {
-            this.canvas?.renderAll();
+        try {
+            await canvas.loadFromJSON(this.stack[this.index]);
+            canvas.forEachObject((obj) => {
+                if (obj instanceof fabric.Rect && obj.fill === "transparent") {
+                    obj.selectable = false;
+                }
+            });
+            canvas.requestRenderAll();
             saveNeededStore.set(true);
+        } finally {
             this.locked = false;
-        });
-        // make bounding box unselectable
-        this.canvas?.forEachObject((obj) => {
-            if (obj instanceof fabric.Rect && obj.fill === "transparent") {
-                obj.selectable = false;
-            }
-        });
+        }
     }
 
     onObjectAdded(id: string): void {
@@ -109,14 +114,14 @@ class UndoStack {
         saveNeededStore.set(true);
     }
 
-    private maybePush(obj: fabric.IEvent<MouseEvent>): void {
+    private maybePush(obj: { target: fabric.FabricObject }): void {
         if (!this.locked && validShape(obj.target!)) {
             this.push();
         }
     }
 
     private push(): void {
-        const entry = JSON.stringify(this.canvas?.toJSON(["id"]));
+        const entry = JSON.stringify(this.canvas?.toObject(["id", "ordinal"]));
         if (entry === this.stack[this.index]) {
             return;
         }
@@ -127,6 +132,9 @@ class UndoStack {
     }
 
     undo(): void {
+        if (this.locked) {
+            return;
+        }
         if (this.canvas && removeUnfinishedPolygon(this.canvas)) {
             // treat removing the unfinished polygon as an undo step
             return;
@@ -134,11 +142,14 @@ class UndoStack {
         if (this.canUndo()) {
             this.index--;
             this.updateState();
-            this.updateCanvas();
+            void this.updateCanvas();
         }
     }
 
     redo(): void {
+        if (this.locked) {
+            return;
+        }
         if (this.canvas) {
             // when redoing, removing an unfinished polygon doesn't make sense as a discrete step
             removeUnfinishedPolygon(this.canvas);
@@ -146,7 +157,7 @@ class UndoStack {
         if (this.canRedo()) {
             this.index++;
             this.updateState();
-            this.updateCanvas();
+            void this.updateCanvas();
         }
     }
 }

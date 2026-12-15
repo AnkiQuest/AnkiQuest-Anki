@@ -15,7 +15,6 @@ use anki_proto::scheduler::RwkvReviewInputRowsForSearchRequest;
 use blake2::digest::consts::U8;
 use blake2::digest::Digest as Blake2Digest;
 use blake2::Blake2b;
-use sha2::Digest;
 use sha2::Sha256;
 
 use crate::card::Card;
@@ -46,6 +45,7 @@ mod offline;
 mod offline_engine;
 mod offline_state;
 
+pub(crate) use offline::OfflineBuild;
 pub(crate) use offline::RwkvOfflineRuntime;
 
 const RWKV_HISTORY_HASH_DOMAIN: &[u8] = b"anki-rwkv-state-cache-history-v1\0";

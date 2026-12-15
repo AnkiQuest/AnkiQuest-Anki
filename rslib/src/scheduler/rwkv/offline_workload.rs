@@ -7,7 +7,7 @@
 //! inputs, sampling, background reviews and answer model, given to the same
 //! Rust simulation.
 //!
-//! It runs on its own thread with the runtime lent to it through [BUILDING],
+//! It runs on its own thread with the runtime lent to it by the collection,
 //! so the collection is not held: until it is back the standard order
 //! applies, as during a rebuild. The page polls the progress and the result.
 
@@ -196,10 +196,10 @@ impl Collection {
         let job = self
             .rwkv_offline_sync_history(&mut runtime)
             .and_then(|_| self.rwkv_offline_workload_job(&runtime, &request));
-        let mut building = BUILDING.lock().unwrap();
-        let job = match job {
-            Ok(job) if building.is_none() && runtime.identity.is_some() => job,
-            other => {
+        let permit = worker::Permit::acquire(&worker::BUSY, &self.state.rwkv_offline_build);
+        let (job, permit) = match (job, permit) {
+            (Ok(job), Some(permit)) if runtime.identity.is_some() => (job, permit),
+            (other, _) => {
                 // without identity it is being rebuilt (a changed history)
                 if runtime.identity.is_some() {
                     self.state.rwkv_offline = Some(runtime);
@@ -217,7 +217,7 @@ impl Collection {
                 return Err(error);
             }
         };
-        let handle = std::thread::spawn(move || -> Result<Box<RwkvOfflineRuntime>> {
+        let handle = permit.spawn(move || -> Result<Box<RwkvOfflineRuntime>> {
             let started = Instant::now();
             let mut progress = |done, total| worker.report(done, total);
             let result = job(&runtime.inference, &mut progress).map_err(|err| err.to_string());
@@ -229,8 +229,7 @@ impl Collection {
             let _ = worker.result.send(result);
             Ok(runtime)
         });
-        *building = Some(OfflineBuild {
-            collection: self.col_path.clone(),
+        self.state.rwkv_offline_build = Some(OfflineBuild {
             calibration: false,
             progress: Default::default(),
             handle,
