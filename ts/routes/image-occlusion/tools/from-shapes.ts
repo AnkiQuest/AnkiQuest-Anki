@@ -1,7 +1,7 @@
 // Copyright: Anki Software, LLC and contributors
 // License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
 
-import { fabric } from "fabric";
+import * as fabric from "fabric";
 
 import type { Shape } from "../shapes";
 import { addBorder, enableUniformScaling } from "./lib";
@@ -11,7 +11,7 @@ export const addShape = (
     boundingBox: fabric.Rect,
     shape: Shape,
 ): void => {
-    const fabricShape = shape.toFabric(boundingBox.getBoundingRect(true));
+    const fabricShape = shape.toFabric(boundingBox.getBoundingRect());
     if (fabricShape.type === "i-text") {
         enableUniformScaling(canvas, fabricShape);
     } else {
@@ -28,11 +28,10 @@ export const addShapeGroup = (
     boundingBox: fabric.Rect,
     shapes: Shape[],
 ): void => {
-    const group = new fabric.Group();
-    shapes.map((shape) => {
-        const fabricShape = shape.toFabric(boundingBox.getBoundingRect(true));
+    const items = shapes.map((shape) => {
+        const fabricShape = shape.toFabric(boundingBox.getBoundingRect());
         addBorder(fabricShape);
-        group.addWithUpdate(fabricShape);
+        return fabricShape;
     });
-    canvas.add(group);
+    canvas.add(new fabric.Group(items));
 };

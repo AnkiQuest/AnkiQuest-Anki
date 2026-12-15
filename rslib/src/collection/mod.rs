@@ -166,6 +166,7 @@ pub struct CollectionState {
     pub(crate) rwkv_retrievability_scores: Option<RwkvRetrievabilityScores>,
     /// Model state for RWKV-Instant on clients without the desktop's Python.
     pub(crate) rwkv_offline: Option<Box<crate::scheduler::rwkv::RwkvOfflineRuntime>>,
+    pub(crate) rwkv_offline_build: Option<crate::scheduler::rwkv::OfflineBuild>,
     /// Most recent synthetic same-day Filtered answer for each card. This is
     /// session-local, like the desktop reviewer's synthetic answer state.
     pub(crate) rwkv_synthetic_filtered_answers: HashMap<CardId, RevlogId>,

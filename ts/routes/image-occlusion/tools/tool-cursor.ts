@@ -1,7 +1,7 @@
 // Copyright: Anki Software, LLC and contributors
 // License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
 
-import type { fabric } from "fabric";
+import type * as fabric from "fabric";
 
 import { stopDraw } from "./lib";
 import { onPinchZoom } from "./tool-zoom";

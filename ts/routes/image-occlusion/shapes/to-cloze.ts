@@ -1,7 +1,7 @@
 // Copyright: Anki Software, LLC and contributors
 // License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
 
-import { fabric } from "fabric";
+import * as fabric from "fabric";
 import { cloneDeep } from "lodash-es";
 
 import { getBoundingBoxSize } from "../tools/lib";
@@ -123,18 +123,18 @@ export function baseShapesFromFabric(): ShapeOrShapes[] {
 /** Convert a single Fabric object/group to one or more BaseShapes. */
 function fabricObjectToBaseShapeOrShapes(
     size: Size,
-    object: fabric.Object,
-    parentObject?: fabric.Object,
+    object: fabric.FabricObject,
+    parentObject?: fabric.FabricObject,
 ): ShapeOrShapes | null {
     let shape: Shape;
 
     // Prevents the original fabric object from mutating when a non-primitive
     // property of a Shape mutates.
     const cloned = cloneDeep(object);
-    const containerScaling = parentObject?.getObjectScaling() ?? { scaleX: 1, scaleY: 1 };
+    const containerScaling = parentObject?.getObjectScaling() ?? new fabric.Point(1, 1);
     bakeDisplayedSize(cloned, {
-        scaleX: object.scaleX! * containerScaling.scaleX,
-        scaleY: object.scaleY! * containerScaling.scaleY,
+        scaleX: object.scaleX * containerScaling.x,
+        scaleY: object.scaleY * containerScaling.y,
     });
 
     switch (object.type) {
@@ -176,7 +176,7 @@ function fabricObjectToBaseShapeOrShapes(
 
 // Apply the container's (group/selection) scale to the shape's
 // dimensions, so it's dimensions are saved correctly.
-function bakeDisplayedSize(object: fabric.Object, scaling: { scaleX: number; scaleY: number }): void {
+function bakeDisplayedSize(object: fabric.FabricObject, scaling: { scaleX: number; scaleY: number }): void {
     if (object instanceof fabric.IText) {
         // text stores its size in its scale rather than its geometry
         object.scaleX = scaling.scaleX;

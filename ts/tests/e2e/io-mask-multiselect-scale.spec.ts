@@ -123,7 +123,7 @@ test("scaling several masks together saves their new sizes", async ({ browserEdi
     const selection = await page.evaluate(() => {
         const canvas = (globalThis as any).canvas;
         const selection = canvas.getActiveObject();
-        if (selection?.type !== "activeSelection") {
+        if (selection?.type !== "activeselection") {
             throw new Error("select all did not select both masks");
         }
         // oCoords are in canvas pixels, which may be displayed at another size

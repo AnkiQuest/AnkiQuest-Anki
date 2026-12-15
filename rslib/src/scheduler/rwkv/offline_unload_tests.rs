@@ -25,22 +25,17 @@ fn register_model(col: &Collection) {
 }
 
 fn building_for(col: &Collection) -> bool {
-    BUILDING
-        .lock()
-        .unwrap()
-        .as_ref()
-        .is_some_and(|build| build.collection == col.col_path)
+    col.state.rwkv_offline_build.is_some()
 }
 
 /// Hold a replay open so both profiles can poll before it finishes.
-fn paused_replay(col: &Collection) -> std::sync::mpsc::Sender<()> {
+fn paused_replay(col: &mut Collection) -> std::sync::mpsc::Sender<()> {
     let (release, wait) = std::sync::mpsc::channel();
     let handle = std::thread::spawn(move || -> Result<Box<RwkvOfflineRuntime>> {
         let _ = wait.recv();
         invalid_input!("simulated replay stopped")
     });
-    *BUILDING.lock().unwrap() = Some(OfflineBuild {
-        collection: col.col_path.clone(),
+    col.state.rwkv_offline_build = Some(OfflineBuild {
         calibration: true,
         progress: Arc::new(Mutex::new(ReplayProgress { done: 7, total: 13 })),
         handle,
@@ -55,8 +50,12 @@ fn replay_progress_is_visible_only_to_the_collection_being_built() -> Result<()>
     let (mut other, _dir2) = open_fs_test_collection("rwkv-progress-other");
     register_model(&owner);
     register_model(&other);
-    let release = paused_replay(&owner);
+    let release = paused_replay(&mut owner);
 
+    for _ in 0..3 {
+        owner.rwkv_offline_ensure_build();
+        assert!(building_for(&owner));
+    }
     let owner_status = owner.offline_build_progress();
     let owner_calibration = owner.rwkv_offline_calibration(vec![], false, true)?;
     let other_status = other.offline_build_progress();
@@ -100,12 +99,12 @@ fn a_detached_replay_cannot_overwrite_its_replacement() -> Result<()> {
     let _serial = SERIAL.lock().unwrap_or_else(|err| err.into_inner());
     let (mut col, _dir) = open_fs_test_collection("rwkv-detached-progress");
     register_model(&col);
-    let release_old = paused_replay(&col);
-    let old_progress = Arc::clone(&BUILDING.lock().unwrap().as_ref().unwrap().progress);
+    let release_old = paused_replay(&mut col);
+    let old_progress = Arc::clone(&col.state.rwkv_offline_build.as_ref().unwrap().progress);
     col.rwkv_unload_offline();
 
     register_model(&col);
-    let release_new = paused_replay(&col);
+    let release_new = paused_replay(&mut col);
     // The old worker finishes its last chunk after the replacement starts.
     *old_progress.lock().unwrap() = ReplayProgress::default();
     let calibration = col.rwkv_offline_calibration(vec![], false, true)?;
@@ -146,7 +145,7 @@ fn unload_detaches_a_build_under_way() -> Result<()> {
     let _serial = SERIAL.lock().unwrap_or_else(|err| err.into_inner());
     let (mut col, _dir) = open_fs_test_collection("rwkv-unload-build");
     register_model(&col);
-    let release = paused_replay(&col);
+    let release = paused_replay(&mut col);
 
     SchedulerService::rwkv_unload_offline(&mut col)?;
 
