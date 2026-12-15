@@ -357,7 +357,7 @@
     "license": "Apache-2.0 OR CC0-1.0 OR MIT-0",
     "license_file": null,
     "name": "constant_time_eq",
-    "repository": "https://github.com/cesarb/constant_time_eq"
+    "repository": "https://codeberg.org/cesarb/constant_time_eq"
   },
   {
     "authors": "rutrum <dave@rutrum.net>",
@@ -3746,7 +3746,7 @@
   {
     "authors": "Alexandre Bury <alexandre.bury@gmail.com>",
     "description": "Low-level bindings for the zstd compression library.",
-    "license": "BSD-3-Clause",
+    "license": "BSD-2-Clause AND BSD-3-Clause",
     "license_file": null,
     "name": "zstd-sys",
     "repository": "https://github.com/gyscos/zstd-rs"
