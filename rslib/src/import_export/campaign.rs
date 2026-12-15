@@ -288,13 +288,17 @@ impl Collection {
                 .iter()
                 .map(|f| choice.fields.contains(&sharing_key(f.config.id, &f.name)))
                 .collect();
-            for field in &mut nt.fields {
+            for (index, field) in nt.fields.iter_mut().enumerate() {
                 // Only the field text is selected. Editor preferences and
                 // arbitrary extension data belong to the source collection.
                 field.config.description.clear();
                 field.config.font_name.clear();
                 field.config.other.clear();
+                // The names are not shared either: the field's ordinal and the
+                // note type's id are all a review history needs.
+                field.name = format!("Field {index}");
             }
+            nt.name = format!("Note type {}", nt.id.0);
             fields_by_type.insert(nt.id, (nt.config.sort_field_idx as usize, fields));
             let mut has_template = false;
             for template in &mut nt.templates {
@@ -586,8 +590,13 @@ mod tests {
 
         assert!(copy.get_notetype(excluded.id)?.is_none());
         let copied_nt = copy.get_notetype(nt.id)?.unwrap();
-        assert_eq!(copied_nt.name, nt.name);
-        assert_eq!(copied_nt.fields[1].name, nt.fields[1].name);
+        // Field and notetype names are not shared: only the note type id and
+        // each field's ordinal travel with the package (Server#190, question 7).
+        assert_eq!(copied_nt.name, format!("Note type {}", nt.id.0));
+        for (index, field) in copied_nt.fields.iter().enumerate() {
+            assert_eq!(field.name, format!("Field {index}"));
+        }
+        assert_eq!(copied_nt.config, nt.config);
         let copied_note = copy.storage.get_note(note.id)?.unwrap();
         assert!(copied_note.tags.is_empty());
         assert_eq!(copied_note.fields(), note.fields());
