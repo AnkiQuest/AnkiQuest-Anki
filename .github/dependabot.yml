@@ -46,6 +46,15 @@ updates:
         update-types: ["version-update:semver-major"]
       - dependency-name: "license-checker-rseidelsohn"
         update-types: ["version-update:semver-major"]
+      # Upstream's editor, protobuf calls and MathJax files are written for these majors.
+      - dependency-name: "codemirror"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "@types/codemirror"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "@bufbuild/proto*"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "mathjax"
+        update-types: ["version-update:semver-major"]
     groups:
       npm-minor-patch:
         applies-to: version-updates
