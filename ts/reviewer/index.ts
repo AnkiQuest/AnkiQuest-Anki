@@ -5,7 +5,7 @@
 @typescript-eslint/no-explicit-any: "off",
  */
 
-export { default as $, default as jQuery } from "jquery/dist/jquery";
+export { default as $, default as jQuery } from "jquery";
 
 import { imageOcclusionAPI } from "../routes/image-occlusion/review";
 import { mutateNextCardStates } from "./answering";

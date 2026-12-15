@@ -87,8 +87,8 @@
     "acorn@8.13.0": {
         "licenses": "MIT",
         "repository": "https://github.com/acornjs/acorn",
-        "path": "node_modules/acorn",
-        "licenseFile": "node_modules/acorn/LICENSE"
+        "path": "node_modules/jsdom/node_modules/acorn",
+        "licenseFile": "node_modules/jsdom/node_modules/acorn/LICENSE"
     },
     "agent-base@6.0.2": {
         "licenses": "MIT",
@@ -135,7 +135,7 @@
         "path": "node_modules/call-bind-apply-helpers",
         "licenseFile": "node_modules/call-bind-apply-helpers/LICENSE"
     },
-    "codemirror@5.65.21": {
+    "codemirror@5.65.18": {
         "licenses": "MIT",
         "repository": "https://github.com/codemirror/CodeMirror",
         "publisher": "Marijn Haverbeke",
@@ -156,8 +156,8 @@
         "repository": "https://github.com/tj/commander.js",
         "publisher": "TJ Holowaychuk",
         "email": "tj@vision-media.ca",
-        "path": "node_modules/d3-dsv/node_modules/commander",
-        "licenseFile": "node_modules/d3-dsv/node_modules/commander/LICENSE"
+        "path": "node_modules/commander",
+        "licenseFile": "node_modules/commander/LICENSE"
     },
     "cssom@0.3.8": {
         "licenses": "MIT",
@@ -185,24 +185,31 @@
         "licenses": "ISC",
         "repository": "https://github.com/d3/d3-array",
         "publisher": "Mike Bostock",
-        "path": "node_modules/d3-array",
-        "licenseFile": "node_modules/d3-array/LICENSE"
+        "path": "node_modules/d3/node_modules/d3-time/node_modules/d3-array",
+        "licenseFile": "node_modules/d3/node_modules/d3-time/node_modules/d3-array/LICENSE"
     },
-    "d3-axis@3.0.0": {
+    "d3-array@3.2.5": {
+        "licenses": "ISC",
+        "repository": "https://github.com/d3/d3-array",
+        "publisher": "Mike Bostock",
+        "path": "node_modules/d3/node_modules/d3-array",
+        "licenseFile": "node_modules/d3/node_modules/d3-array/LICENSE"
+    },
+    "d3-axis@3.0.1": {
         "licenses": "ISC",
         "repository": "https://github.com/d3/d3-axis",
         "publisher": "Mike Bostock",
         "path": "node_modules/d3-axis",
         "licenseFile": "node_modules/d3-axis/LICENSE"
     },
-    "d3-brush@3.0.0": {
+    "d3-brush@3.0.1": {
         "licenses": "ISC",
         "repository": "https://github.com/d3/d3-brush",
         "publisher": "Mike Bostock",
         "path": "node_modules/d3-brush",
         "licenseFile": "node_modules/d3-brush/LICENSE"
     },
-    "d3-chord@3.0.1": {
+    "d3-chord@3.0.2": {
         "licenses": "ISC",
         "repository": "https://github.com/d3/d3-chord",
         "publisher": "Mike Bostock",
@@ -213,17 +220,24 @@
         "licenses": "ISC",
         "repository": "https://github.com/d3/d3-color",
         "publisher": "Mike Bostock",
-        "path": "node_modules/d3-color",
-        "licenseFile": "node_modules/d3-color/LICENSE"
+        "path": "node_modules/d3/node_modules/d3-interpolate/node_modules/d3-color",
+        "licenseFile": "node_modules/d3/node_modules/d3-interpolate/node_modules/d3-color/LICENSE"
     },
-    "d3-contour@4.0.2": {
+    "d3-color@3.1.1": {
+        "licenses": "ISC",
+        "repository": "https://github.com/d3/d3-color",
+        "publisher": "Mike Bostock",
+        "path": "node_modules/d3/node_modules/d3-color",
+        "licenseFile": "node_modules/d3/node_modules/d3-color/LICENSE"
+    },
+    "d3-contour@4.0.3": {
         "licenses": "ISC",
         "repository": "https://github.com/d3/d3-contour",
         "publisher": "Mike Bostock",
         "path": "node_modules/d3-contour",
         "licenseFile": "node_modules/d3-contour/LICENSE"
     },
-    "d3-delaunay@6.0.4": {
+    "d3-delaunay@6.0.6": {
         "licenses": "ISC",
         "repository": "https://github.com/d3/d3-delaunay",
         "publisher": "Mike Bostock",
@@ -234,8 +248,15 @@
         "licenses": "ISC",
         "repository": "https://github.com/d3/d3-dispatch",
         "publisher": "Mike Bostock",
-        "path": "node_modules/d3-dispatch",
-        "licenseFile": "node_modules/d3-dispatch/LICENSE"
+        "path": "node_modules/d3/node_modules/d3-drag/node_modules/d3-dispatch",
+        "licenseFile": "node_modules/d3/node_modules/d3-drag/node_modules/d3-dispatch/LICENSE"
+    },
+    "d3-dispatch@3.0.2": {
+        "licenses": "ISC",
+        "repository": "https://github.com/d3/d3-dispatch",
+        "publisher": "Mike Bostock",
+        "path": "node_modules/d3/node_modules/d3-dispatch",
+        "licenseFile": "node_modules/d3/node_modules/d3-dispatch/LICENSE"
     },
     "d3-drag@3.0.0": {
         "licenses": "ISC",
@@ -244,7 +265,21 @@
         "path": "node_modules/d3-drag",
         "licenseFile": "node_modules/d3-drag/LICENSE"
     },
+    "d3-drag@3.0.1": {
+        "licenses": "ISC",
+        "repository": "https://github.com/d3/d3-drag",
+        "publisher": "Mike Bostock",
+        "path": "node_modules/d3/node_modules/d3-drag",
+        "licenseFile": "node_modules/d3/node_modules/d3-drag/LICENSE"
+    },
     "d3-dsv@3.0.1": {
+        "licenses": "ISC",
+        "repository": "https://github.com/d3/d3-dsv",
+        "publisher": "Mike Bostock",
+        "path": "node_modules/d3-fetch/node_modules/d3-dsv",
+        "licenseFile": "node_modules/d3-fetch/node_modules/d3-dsv/LICENSE"
+    },
+    "d3-dsv@3.0.2": {
         "licenses": "ISC",
         "repository": "https://github.com/d3/d3-dsv",
         "publisher": "Mike Bostock",
@@ -258,14 +293,21 @@
         "path": "node_modules/d3-ease",
         "licenseFile": "node_modules/d3-ease/LICENSE"
     },
-    "d3-fetch@3.0.1": {
+    "d3-ease@3.0.2": {
+        "licenses": "BSD-3-Clause",
+        "repository": "https://github.com/d3/d3-ease",
+        "publisher": "Mike Bostock",
+        "path": "node_modules/d3/node_modules/d3-ease",
+        "licenseFile": "node_modules/d3/node_modules/d3-ease/LICENSE"
+    },
+    "d3-fetch@3.0.2": {
         "licenses": "ISC",
         "repository": "https://github.com/d3/d3-fetch",
         "publisher": "Mike Bostock",
         "path": "node_modules/d3-fetch",
         "licenseFile": "node_modules/d3-fetch/LICENSE"
     },
-    "d3-force@3.0.0": {
+    "d3-force@3.0.1": {
         "licenses": "ISC",
         "repository": "https://github.com/d3/d3-force",
         "publisher": "Mike Bostock",
@@ -276,17 +318,24 @@
         "licenses": "ISC",
         "repository": "https://github.com/d3/d3-format",
         "publisher": "Mike Bostock",
+        "path": "node_modules/d3-scale/node_modules/d3-format",
+        "licenseFile": "node_modules/d3-scale/node_modules/d3-format/LICENSE"
+    },
+    "d3-format@3.1.3": {
+        "licenses": "ISC",
+        "repository": "https://github.com/d3/d3-format",
+        "publisher": "Mike Bostock",
         "path": "node_modules/d3-format",
         "licenseFile": "node_modules/d3-format/LICENSE"
     },
-    "d3-geo@3.1.1": {
+    "d3-geo@3.1.2": {
         "licenses": "ISC",
         "repository": "https://github.com/d3/d3-geo",
         "publisher": "Mike Bostock",
         "path": "node_modules/d3-geo",
         "licenseFile": "node_modules/d3-geo/LICENSE"
     },
-    "d3-hierarchy@3.1.2": {
+    "d3-hierarchy@3.1.3": {
         "licenses": "ISC",
         "repository": "https://github.com/d3/d3-hierarchy",
         "publisher": "Mike Bostock",
@@ -300,14 +349,28 @@
         "path": "node_modules/d3-interpolate",
         "licenseFile": "node_modules/d3-interpolate/LICENSE"
     },
+    "d3-interpolate@3.0.2": {
+        "licenses": "ISC",
+        "repository": "https://github.com/d3/d3-interpolate",
+        "publisher": "Mike Bostock",
+        "path": "node_modules/d3/node_modules/d3-interpolate",
+        "licenseFile": "node_modules/d3/node_modules/d3-interpolate/LICENSE"
+    },
     "d3-path@3.1.0": {
+        "licenses": "ISC",
+        "repository": "https://github.com/d3/d3-path",
+        "publisher": "Mike Bostock",
+        "path": "node_modules/d3-chord/node_modules/d3-path",
+        "licenseFile": "node_modules/d3-chord/node_modules/d3-path/LICENSE"
+    },
+    "d3-path@3.1.1": {
         "licenses": "ISC",
         "repository": "https://github.com/d3/d3-path",
         "publisher": "Mike Bostock",
         "path": "node_modules/d3-path",
         "licenseFile": "node_modules/d3-path/LICENSE"
     },
-    "d3-polygon@3.0.1": {
+    "d3-polygon@3.0.2": {
         "licenses": "ISC",
         "repository": "https://github.com/d3/d3-polygon",
         "publisher": "Mike Bostock",
@@ -321,35 +384,42 @@
         "path": "node_modules/d3-quadtree",
         "licenseFile": "node_modules/d3-quadtree/LICENSE"
     },
-    "d3-random@3.0.1": {
+    "d3-quadtree@3.0.2": {
+        "licenses": "ISC",
+        "repository": "https://github.com/d3/d3-quadtree",
+        "publisher": "Mike Bostock",
+        "path": "node_modules/d3/node_modules/d3-quadtree",
+        "licenseFile": "node_modules/d3/node_modules/d3-quadtree/LICENSE"
+    },
+    "d3-random@3.0.2": {
         "licenses": "ISC",
         "repository": "https://github.com/d3/d3-random",
         "publisher": "Mike Bostock",
         "path": "node_modules/d3-random",
         "licenseFile": "node_modules/d3-random/LICENSE"
     },
-    "d3-scale-chromatic@3.1.0": {
+    "d3-scale-chromatic@3.1.1": {
         "licenses": "ISC",
         "repository": "https://github.com/d3/d3-scale-chromatic",
         "publisher": "Mike Bostock",
         "path": "node_modules/d3-scale-chromatic",
         "licenseFile": "node_modules/d3-scale-chromatic/LICENSE"
     },
-    "d3-scale@4.0.2": {
+    "d3-scale@4.0.3": {
         "licenses": "ISC",
         "repository": "https://github.com/d3/d3-scale",
         "publisher": "Mike Bostock",
         "path": "node_modules/d3-scale",
         "licenseFile": "node_modules/d3-scale/LICENSE"
     },
-    "d3-selection@3.0.0": {
+    "d3-selection@3.0.1": {
         "licenses": "ISC",
         "repository": "https://github.com/d3/d3-selection",
         "publisher": "Mike Bostock",
         "path": "node_modules/d3-selection",
         "licenseFile": "node_modules/d3-selection/LICENSE"
     },
-    "d3-shape@3.2.0": {
+    "d3-shape@3.2.1": {
         "licenses": "ISC",
         "repository": "https://github.com/d3/d3-shape",
         "publisher": "Mike Bostock",
@@ -363,12 +433,26 @@
         "path": "node_modules/d3-time-format",
         "licenseFile": "node_modules/d3-time-format/LICENSE"
     },
+    "d3-time-format@4.1.1": {
+        "licenses": "ISC",
+        "repository": "https://github.com/d3/d3-time-format",
+        "publisher": "Mike Bostock",
+        "path": "node_modules/d3/node_modules/d3-time-format",
+        "licenseFile": "node_modules/d3/node_modules/d3-time-format/LICENSE"
+    },
     "d3-time@3.1.0": {
         "licenses": "ISC",
         "repository": "https://github.com/d3/d3-time",
         "publisher": "Mike Bostock",
-        "path": "node_modules/d3-time",
-        "licenseFile": "node_modules/d3-time/LICENSE"
+        "path": "node_modules/d3/node_modules/d3-time-format/node_modules/d3-time",
+        "licenseFile": "node_modules/d3/node_modules/d3-time-format/node_modules/d3-time/LICENSE"
+    },
+    "d3-time@3.1.1": {
+        "licenses": "ISC",
+        "repository": "https://github.com/d3/d3-time",
+        "publisher": "Mike Bostock",
+        "path": "node_modules/d3/node_modules/d3-time",
+        "licenseFile": "node_modules/d3/node_modules/d3-time/LICENSE"
     },
     "d3-timer@3.0.1": {
         "licenses": "ISC",
@@ -377,21 +461,28 @@
         "path": "node_modules/d3-timer",
         "licenseFile": "node_modules/d3-timer/LICENSE"
     },
-    "d3-transition@3.0.1": {
+    "d3-timer@3.0.2": {
+        "licenses": "ISC",
+        "repository": "https://github.com/d3/d3-timer",
+        "publisher": "Mike Bostock",
+        "path": "node_modules/d3/node_modules/d3-timer",
+        "licenseFile": "node_modules/d3/node_modules/d3-timer/LICENSE"
+    },
+    "d3-transition@3.0.2": {
         "licenses": "ISC",
         "repository": "https://github.com/d3/d3-transition",
         "publisher": "Mike Bostock",
         "path": "node_modules/d3-transition",
         "licenseFile": "node_modules/d3-transition/LICENSE"
     },
-    "d3-zoom@3.0.0": {
+    "d3-zoom@3.0.1": {
         "licenses": "ISC",
         "repository": "https://github.com/d3/d3-zoom",
         "publisher": "Mike Bostock",
         "path": "node_modules/d3-zoom",
         "licenseFile": "node_modules/d3-zoom/LICENSE"
     },
-    "d3@7.9.0": {
+    "d3@7.9.2": {
         "licenses": "ISC",
         "repository": "https://github.com/d3/d3",
         "publisher": "Mike Bostock",
@@ -410,8 +501,8 @@
         "licenses": "MIT",
         "repository": "https://github.com/debug-js/debug",
         "publisher": "Josh Junon",
-        "path": "node_modules/http-proxy-agent/node_modules/debug",
-        "licenseFile": "node_modules/http-proxy-agent/node_modules/debug/LICENSE"
+        "path": "node_modules/debug",
+        "licenseFile": "node_modules/debug/LICENSE"
     },
     "decimal.js@10.4.3": {
         "licenses": "MIT",
@@ -686,7 +777,7 @@
         "path": "node_modules/jquery-ui-dist/node_modules/jquery",
         "licenseFile": "node_modules/jquery-ui-dist/node_modules/jquery/LICENSE.txt"
     },
-    "jquery@4.0.0": {
+    "jquery@4.1.0": {
         "licenses": "MIT",
         "repository": "https://github.com/jquery/jquery",
         "publisher": "OpenJS Foundation and other contributors",
@@ -707,7 +798,7 @@
         "path": "node_modules/lodash-es",
         "licenseFile": "node_modules/lodash-es/LICENSE"
     },
-    "lru-cache@11.5.3": {
+    "lru-cache@11.5.4": {
         "licenses": "BlueOak-1.0.0",
         "repository": "https://github.com/isaacs/node-lru-cache",
         "publisher": "Isaac Z. Schlueter",
@@ -715,7 +806,7 @@
         "path": "node_modules/lru-cache",
         "licenseFile": "node_modules/lru-cache/LICENSE.md"
     },
-    "marked@18.2.0": {
+    "marked@18.4.1": {
         "licenses": "MIT",
         "repository": "https://github.com/markedjs/marked",
         "publisher": "Christopher Jeffrey",
@@ -955,4 +1046,3 @@
         "licenseFile": "node_modules/xmlchars/LICENSE"
     }
 }
-
