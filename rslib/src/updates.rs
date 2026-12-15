@@ -14,6 +14,7 @@ use crate::error::NetworkError;
 use crate::error::NetworkErrorKind;
 use crate::error::OrInvalid;
 use crate::error::Result;
+use crate::error::ZipResultExt;
 use crate::progress::ThrottlingProgressHandler;
 use crate::version::version;
 
@@ -56,15 +57,16 @@ pub fn extract_portable_update(
     progress.set(DownloadUpdateProgress::default())?;
     let file = anki_io::open_file(archive)?;
     if archive.to_string_lossy().ends_with(".zip") {
-        let mut archive = zip::ZipArchive::new(file)?;
+        let mut archive = zip::ZipArchive::new(file).or_sync_error()?;
         for index in 0..archive.len() {
             archive
-                .by_index(index)?
+                .by_index(index)
+                .or_sync_error()?
                 .enclosed_name()
                 .or_invalid("Unsafe update archive path")?;
             progress.check_cancelled()?;
         }
-        archive.extract(destination)?;
+        archive.extract(destination).or_sync_error()?;
     } else if archive.to_string_lossy().ends_with(".tar.zst") {
         let decoder = zstd::stream::read::Decoder::new(file)?;
         let mut archive = tar::Archive::new(decoder);
