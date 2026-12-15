@@ -46,6 +46,7 @@ mod offline;
 mod offline_engine;
 mod offline_state;
 
+pub(crate) use offline::OfflineBuild;
 pub(crate) use offline::RwkvOfflineRuntime;
 
 const RWKV_HISTORY_HASH_DOMAIN: &[u8] = b"anki-rwkv-state-cache-history-v1\0";
