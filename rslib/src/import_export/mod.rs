@@ -3,6 +3,7 @@
 
 mod gather;
 mod insert;
+pub mod campaign;
 pub mod package;
 mod service;
 pub mod text;
