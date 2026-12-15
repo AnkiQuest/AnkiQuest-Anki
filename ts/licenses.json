@@ -94,14 +94,14 @@
         "path": "node_modules/agent-base",
         "licenseFile": "node_modules/agent-base/LICENSE"
     },
-    "bootstrap-icons@1.13.1": {
+    "bootstrap-icons@1.13.2": {
         "licenses": "MIT",
         "repository": "https://github.com/twbs/icons",
         "publisher": "mdo",
         "path": "node_modules/bootstrap-icons",
         "licenseFile": "node_modules/bootstrap-icons/LICENSE"
     },
-    "bootstrap@5.3.8": {
+    "bootstrap@5.3.9": {
         "licenses": "MIT",
         "repository": "https://github.com/twbs/bootstrap",
         "publisher": "The Bootstrap Authors",
@@ -488,11 +488,9 @@
         "path": "node_modules/fabric",
         "licenseFile": "node_modules/fabric/LICENSE"
     },
-    "hammerjs@2.0.8": {
+    "hammerjs@2.0.10": {
         "licenses": "MIT",
         "repository": "https://github.com/hammerjs/hammer.js",
-        "publisher": "Jorik Tangelder",
-        "email": "j.tangelder@gmail.com",
         "path": "node_modules/hammerjs",
         "licenseFile": "node_modules/hammerjs/LICENSE.md"
     },
