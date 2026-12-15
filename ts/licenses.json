@@ -185,8 +185,8 @@
         "licenses": "ISC",
         "repository": "https://github.com/d3/d3-array",
         "publisher": "Mike Bostock",
-        "path": "node_modules/d3/node_modules/d3-time/node_modules/d3-array",
-        "licenseFile": "node_modules/d3/node_modules/d3-time/node_modules/d3-array/LICENSE"
+        "path": "node_modules/d3-array",
+        "licenseFile": "node_modules/d3-array/LICENSE"
     },
     "d3-array@3.2.5": {
         "licenses": "ISC",
@@ -220,8 +220,8 @@
         "licenses": "ISC",
         "repository": "https://github.com/d3/d3-color",
         "publisher": "Mike Bostock",
-        "path": "node_modules/d3/node_modules/d3-interpolate/node_modules/d3-color",
-        "licenseFile": "node_modules/d3/node_modules/d3-interpolate/node_modules/d3-color/LICENSE"
+        "path": "node_modules/d3-color",
+        "licenseFile": "node_modules/d3-color/LICENSE"
     },
     "d3-color@3.1.1": {
         "licenses": "ISC",
@@ -248,8 +248,8 @@
         "licenses": "ISC",
         "repository": "https://github.com/d3/d3-dispatch",
         "publisher": "Mike Bostock",
-        "path": "node_modules/d3/node_modules/d3-drag/node_modules/d3-dispatch",
-        "licenseFile": "node_modules/d3/node_modules/d3-drag/node_modules/d3-dispatch/LICENSE"
+        "path": "node_modules/d3-dispatch",
+        "licenseFile": "node_modules/d3-dispatch/LICENSE"
     },
     "d3-dispatch@3.0.2": {
         "licenses": "ISC",
@@ -444,8 +444,8 @@
         "licenses": "ISC",
         "repository": "https://github.com/d3/d3-time",
         "publisher": "Mike Bostock",
-        "path": "node_modules/d3/node_modules/d3-time-format/node_modules/d3-time",
-        "licenseFile": "node_modules/d3/node_modules/d3-time-format/node_modules/d3-time/LICENSE"
+        "path": "node_modules/d3-time",
+        "licenseFile": "node_modules/d3-time/LICENSE"
     },
     "d3-time@3.1.1": {
         "licenses": "ISC",
@@ -770,14 +770,7 @@
         "path": "node_modules/jquery-ui-dist",
         "licenseFile": "node_modules/jquery-ui-dist/LICENSE.txt"
     },
-    "jquery@3.7.1": {
-        "licenses": "MIT",
-        "repository": "https://github.com/jquery/jquery",
-        "publisher": "OpenJS Foundation and other contributors",
-        "path": "node_modules/jquery-ui-dist/node_modules/jquery",
-        "licenseFile": "node_modules/jquery-ui-dist/node_modules/jquery/LICENSE.txt"
-    },
-    "jquery@4.1.0": {
+    "jquery@3.8.0": {
         "licenses": "MIT",
         "repository": "https://github.com/jquery/jquery",
         "publisher": "OpenJS Foundation and other contributors",
@@ -1046,3 +1039,4 @@
         "licenseFile": "node_modules/xmlchars/LICENSE"
     }
 }
+
