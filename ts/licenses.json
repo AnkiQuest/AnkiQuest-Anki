@@ -477,8 +477,8 @@
         "repository": "https://github.com/fb55/entities",
         "publisher": "Felix Boehm",
         "email": "me@feedic.com",
-        "path": "node_modules/entities",
-        "licenseFile": "node_modules/entities/LICENSE"
+        "path": "node_modules/parse5/node_modules/entities",
+        "licenseFile": "node_modules/parse5/node_modules/entities/LICENSE"
     },
     "fabric@7.4.0": {
         "licenses": "MIT",
@@ -581,15 +581,23 @@
         "repository": "https://github.com/isaacs/node-lru-cache",
         "publisher": "Isaac Z. Schlueter",
         "email": "i@izs.me",
-        "path": "node_modules/lru-cache",
-        "licenseFile": "node_modules/lru-cache/LICENSE"
+        "path": "node_modules/@asamuzakjp/css-color/node_modules/lru-cache",
+        "licenseFile": "node_modules/@asamuzakjp/css-color/node_modules/lru-cache/LICENSE"
     },
-    "marked@5.1.2": {
+    "lru-cache@11.5.4": {
+        "licenses": "BlueOak-1.0.0",
+        "repository": "https://github.com/isaacs/node-lru-cache",
+        "publisher": "Isaac Z. Schlueter",
+        "email": "i@izs.me",
+        "path": "node_modules/lru-cache",
+        "licenseFile": "node_modules/lru-cache/LICENSE.md"
+    },
+    "marked@18.4.1": {
         "licenses": "MIT",
         "repository": "https://github.com/markedjs/marked",
         "publisher": "Christopher Jeffrey",
         "path": "node_modules/marked",
-        "licenseFile": "node_modules/marked/LICENSE.md"
+        "licenseFile": "node_modules/marked/LICENSE"
     },
     "mathjax@3.2.2": {
         "licenses": "Apache-2.0",

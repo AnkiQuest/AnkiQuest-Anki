@@ -14,5 +14,5 @@ export function removeItem<T>(items: T[], item: T): void {
 }
 
 export function renderMarkdown(text: string): string {
-    return marked(text, { mangle: false, headerIds: false });
+    return marked.parse(text, { async: false });
 }

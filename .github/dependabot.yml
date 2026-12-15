@@ -32,6 +32,20 @@ updates:
     cooldown:
       default-days: 7
       semver-major-days: 30
+    ignore:
+      # The vendored plot.js and add-ons use functions jQuery 4 removed.
+      - dependency-name: "jquery"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "@types/jquery"
+        update-types: ["version-update:semver-major"]
+      # ESLint 10 cannot read .eslintrc.cjs, and eslint-plugin-import stops at 9.
+      - dependency-name: "*eslint*"
+        update-types: ["version-update:semver-major"]
+      # The build uses Node 22.
+      - dependency-name: "@types/node"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "license-checker-rseidelsohn"
+        update-types: ["version-update:semver-major"]
     groups:
       npm-minor-patch:
         applies-to: version-updates
