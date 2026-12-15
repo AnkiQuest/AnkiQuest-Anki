@@ -77,7 +77,11 @@ impl MetaExt for Meta {
                 Some(buf)
             }
             Err(ZipError::FileNotFound) => None,
-            Err(error) => return Err(error.into()),
+            Err(_) => {
+                return Err(AnkiError::ImportError {
+                    source: ImportError::Corrupt,
+                })
+            }
         };
         let meta = if let Some(bytes) = meta_bytes {
             let meta: Meta = Message::decode(&*bytes)?;

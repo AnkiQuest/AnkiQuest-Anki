@@ -1,7 +1,7 @@
 // Copyright: Anki Software, LLC and contributors
 // License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
 
-import { fabric } from "fabric";
+import * as fabric from "fabric";
 
 import { SHAPE_MASK_COLOR } from "../tools/lib";
 import type { ConstructorParams, Size } from "../types";
@@ -52,9 +52,9 @@ export class Shape {
         };
     }
 
-    toFabric(size: Size): fabric.Object {
+    toFabric(size: Size): fabric.FabricObject {
         const absolute = this.toAbsolute(size);
-        return new fabric.Object(absolute);
+        return new fabric.FabricObject(absolute);
     }
 
     normalPosition(size: Size) {

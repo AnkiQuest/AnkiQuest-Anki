@@ -69,6 +69,8 @@ mod review_kind_tests;
 #[cfg(test)]
 #[path = "offline_unload_tests.rs"]
 mod unload_tests;
+#[path = "offline_worker.rs"]
+mod worker;
 #[path = "offline_workload.rs"]
 mod workload;
 
@@ -247,20 +249,18 @@ impl Collection {
     }
 }
 
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy, Debug, Default)]
 struct ReplayProgress {
     done: u64,
     total: u64,
 }
 
-struct OfflineBuild {
-    collection: PathBuf,
+#[derive(Debug)]
+pub(crate) struct OfflineBuild {
     calibration: bool,
     progress: Arc<Mutex<ReplayProgress>>,
     handle: JoinHandle<Result<Box<RwkvOfflineRuntime>>>,
 }
-
-static BUILDING: Mutex<Option<OfflineBuild>> = Mutex::new(None);
 
 /// Reviews to replay to bring a model state in line with the revlog.
 struct HistoryPlan {
@@ -961,17 +961,8 @@ impl Collection {
     pub(crate) fn rwkv_unload_offline(&mut self) {
         REGISTERED_MODELS.lock().unwrap().remove(&self.col_path);
         self.rwkv_offline_workload_unload();
-        {
-            let mut building = BUILDING.lock().unwrap();
-            if building
-                .as_ref()
-                .is_some_and(|build| build.collection == self.col_path)
-            {
-                // dropping the handle detaches the thread; its runtime is
-                // dropped when it finishes
-                *building = None;
-            }
-        }
+        // A detached worker keeps its permit until it exits.
+        self.state.rwkv_offline_build = None;
         if self.state.rwkv_offline.take().is_some() {
             release_freed_memory();
         }
@@ -1065,11 +1056,10 @@ impl Collection {
             ..Default::default()
         };
         if state == ModelState::Building {
-            let replay = BUILDING
-                .lock()
-                .unwrap()
+            let replay = self
+                .state
+                .rwkv_offline_build
                 .as_ref()
-                .filter(|build| build.collection == self.col_path)
                 .map(|build| *build.progress.lock().unwrap())
                 .unwrap_or_default();
             progress.replay_done = replay.done;
@@ -1119,11 +1109,19 @@ impl Collection {
                 self.state.rwkv_offline = Some(runtime);
                 return Ok(out);
             }
+            // Keep the usable runtime until calibration can actually start.
+            let Some(permit) =
+                worker::Permit::acquire(&worker::BUSY, &self.state.rwkv_offline_build)
+            else {
+                self.state.rwkv_offline = Some(runtime);
+                out.computing = true;
+                return Ok(out);
+            };
             let model = runtime.model.clone();
             drop(runtime);
             release_freed_memory();
             self.invalidate_rwkv_review_queue();
-            out.replay_total = self.rwkv_offline_start_build(model, Some(all))?;
+            out.replay_total = self.start_replay(model, Some(all), permit)?;
             out.computing = true;
             out.started = true;
             return Ok(out);
@@ -2063,13 +2061,20 @@ impl Collection {
         model: SelectedOfflineModel,
         calibrate: Option<bool>,
     ) -> Result<u64> {
-        let mut building = BUILDING.lock().unwrap();
-        if building
-            .as_ref()
-            .is_some_and(|build| build.collection == self.col_path)
-        {
+        let Some(permit) = worker::Permit::acquire(&worker::BUSY, &self.state.rwkv_offline_build)
+        else {
+            // A ready poll will retry without loading this collection's history.
             return Ok(0);
-        }
+        };
+        self.start_replay(model, calibrate, permit)
+    }
+
+    fn start_replay(
+        &mut self,
+        model: SelectedOfflineModel,
+        calibrate: Option<bool>,
+        permit: worker::Permit,
+    ) -> Result<u64> {
         if let Some(model) = REGISTERED_MODELS
             .lock()
             .unwrap()
@@ -2110,7 +2115,7 @@ impl Collection {
             .saturating_sub(planned_for.as_ref().map_or(0, |id| id.review_count));
         let progress = Arc::<Mutex<ReplayProgress>>::default();
         let worker_progress = Arc::clone(&progress);
-        let handle = std::thread::spawn(move || -> Result<Box<RwkvOfflineRuntime>> {
+        let handle = permit.spawn(move || -> Result<Box<RwkvOfflineRuntime>> {
             let started = Instant::now();
             let plan = history_plan(history, collection_mod, stamp)?;
             let mut runtime = if let Some(all) = calibrate {
@@ -2145,10 +2150,7 @@ impl Collection {
             );
             Ok(Box::new(runtime))
         });
-        // ponytail: a build for another collection is dropped, not stopped: it
-        // runs on (memory) until done; join it first if profiles get switched a lot.
-        *building = Some(OfflineBuild {
-            collection: self.col_path.clone(),
+        self.state.rwkv_offline_build = Some(OfflineBuild {
             calibration: calibrate.is_some(),
             progress,
             handle,
@@ -2158,15 +2160,11 @@ impl Collection {
 
     /// The runtime from `rwkv_offline_start_build`, once it is done.
     fn rwkv_offline_take_built(&mut self) -> Option<Box<RwkvOfflineRuntime>> {
-        let mut building = BUILDING.lock().unwrap();
-        if !building
-            .as_ref()
-            .is_some_and(|build| build.collection == self.col_path && build.handle.is_finished())
-        {
+        let slot = &mut self.state.rwkv_offline_build;
+        if !slot.as_ref()?.handle.is_finished() {
             return None;
         }
-        let build = building.take()?;
-        drop(building);
+        let build = slot.take()?;
         match build.handle.join() {
             Ok(Ok(runtime)) => {
                 // The precision was changed while it was built: build again.

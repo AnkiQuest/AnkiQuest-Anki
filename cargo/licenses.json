@@ -320,6 +320,14 @@
     "repository": "https://github.com/imbolc/client-ip"
   },
   {
+    "authors": "RustCrypto Developers",
+    "description": "Conditional move CPU intrinsics which are guaranteed on major platforms (ARM32/ARM64, x86/x86_64, RISC-V) to execute in constant-time and not be rewritten as branches by the compiler. Provides wrappers for the CMOV family of instructions on x86/x86_64 and CSEL on AArch64, along with a portable \"best-effort\" pure Rust fallback implementation.",
+    "license": "Apache-2.0 OR MIT",
+    "license_file": null,
+    "name": "cmov",
+    "repository": "https://github.com/RustCrypto/utils"
+  },
+  {
     "authors": "Frank Denis <github@pureftpd.org>",
     "description": "Coarse monotonic clock, cached timestamps, and duration measurements for fast timekeeping",
     "license": "BSD-2-Clause",
@@ -357,7 +365,7 @@
     "license": "Apache-2.0 OR CC0-1.0 OR MIT-0",
     "license_file": null,
     "name": "constant_time_eq",
-    "repository": "https://github.com/cesarb/constant_time_eq"
+    "repository": "https://codeberg.org/cesarb/constant_time_eq"
   },
   {
     "authors": "rutrum <dave@rutrum.net>",
@@ -494,6 +502,14 @@
     "license_file": null,
     "name": "csv-core",
     "repository": "https://github.com/BurntSushi/rust-csv"
+  },
+  {
+    "authors": "RustCrypto Developers",
+    "description": "Constant-time utility library with selection and equality testing support targeting cryptographic applications. Supports `const fn` where appropriate. Built on the `cmov` crate which provides architecture-specific predication intrinsics. Heavily inspired by the `subtle` crate.",
+    "license": "Apache-2.0 OR MIT",
+    "license_file": null,
+    "name": "ctutils",
+    "repository": "https://github.com/RustCrypto/utils"
   },
   {
     "authors": null,
@@ -1224,14 +1240,6 @@
     "repository": "https://github.com/rust-itertools/itertools"
   },
   {
-    "authors": "bluss",
-    "description": "Extra iterator adaptors, iterator methods, free functions, and macros.",
-    "license": "Apache-2.0 OR MIT",
-    "license_file": null,
-    "name": "itertools",
-    "repository": "https://github.com/rust-itertools/itertools"
-  },
-  {
     "authors": "David Tolnay <dtolnay@gmail.com>",
     "description": "Fast integer primitive to string conversion",
     "license": "Apache-2.0 OR MIT",
@@ -1689,6 +1697,14 @@
   },
   {
     "authors": "Steven Fackler <sfackler@gmail.com>",
+    "description": "Runtime support for perfect hash function data structures",
+    "license": "MIT",
+    "license_file": null,
+    "name": "phf",
+    "repository": "https://github.com/rust-phf/rust-phf"
+  },
+  {
+    "authors": "Steven Fackler <sfackler@gmail.com>",
     "description": "Codegen library for PHF types",
     "license": "MIT",
     "license_file": null,
@@ -1705,10 +1721,26 @@
   },
   {
     "authors": "Steven Fackler <sfackler@gmail.com>",
+    "description": "PHF generation logic",
+    "license": "MIT",
+    "license_file": null,
+    "name": "phf_generator",
+    "repository": "https://github.com/rust-phf/rust-phf"
+  },
+  {
+    "authors": "Steven Fackler <sfackler@gmail.com>",
     "description": "Macros to generate types in the phf crate",
     "license": "MIT",
     "license_file": null,
     "name": "phf_macros",
+    "repository": "https://github.com/rust-phf/rust-phf"
+  },
+  {
+    "authors": "Steven Fackler <sfackler@gmail.com>",
+    "description": "Support code shared by PHF libraries",
+    "license": "MIT",
+    "license_file": null,
+    "name": "phf_shared",
     "repository": "https://github.com/rust-phf/rust-phf"
   },
   {
@@ -3265,6 +3297,22 @@
   },
   {
     "authors": null,
+    "description": "The implement macro for the Windows crates",
+    "license": "Apache-2.0 OR MIT",
+    "license_file": null,
+    "name": "windows-implement",
+    "repository": "https://github.com/microsoft/windows-rs"
+  },
+  {
+    "authors": null,
+    "description": "The interface macro for the Windows crates",
+    "license": "Apache-2.0 OR MIT",
+    "license_file": null,
+    "name": "windows-interface",
+    "repository": "https://github.com/microsoft/windows-rs"
+  },
+  {
+    "authors": null,
     "description": "The interface macro for the Windows crates",
     "license": "Apache-2.0 OR MIT",
     "license_file": null,
@@ -3289,10 +3337,26 @@
   },
   {
     "authors": null,
+    "description": "Linking for Windows",
+    "license": "Apache-2.0 OR MIT",
+    "license_file": null,
+    "name": "windows-link",
+    "repository": "https://github.com/microsoft/windows-rs"
+  },
+  {
+    "authors": null,
     "description": "Windows numeric types",
     "license": "Apache-2.0 OR MIT",
     "license_file": null,
     "name": "windows-numerics",
+    "repository": "https://github.com/microsoft/windows-rs"
+  },
+  {
+    "authors": null,
+    "description": "Windows reference type",
+    "license": "Apache-2.0 OR MIT",
+    "license_file": null,
+    "name": "windows-reference",
     "repository": "https://github.com/microsoft/windows-rs"
   },
   {
@@ -3389,6 +3453,14 @@
     "license": "Apache-2.0 OR MIT",
     "license_file": null,
     "name": "windows-threading",
+    "repository": "https://github.com/microsoft/windows-rs"
+  },
+  {
+    "authors": null,
+    "description": "Windows time types",
+    "license": "Apache-2.0 OR MIT",
+    "license_file": null,
+    "name": "windows-time",
     "repository": "https://github.com/microsoft/windows-rs"
   },
   {
@@ -3746,7 +3818,7 @@
   {
     "authors": "Alexandre Bury <alexandre.bury@gmail.com>",
     "description": "Low-level bindings for the zstd compression library.",
-    "license": "BSD-3-Clause",
+    "license": "BSD-2-Clause AND BSD-3-Clause",
     "license_file": null,
     "name": "zstd-sys",
     "repository": "https://github.com/gyscos/zstd-rs"

@@ -4,7 +4,7 @@
 import { protoBase64 } from "@bufbuild/protobuf";
 import { getImageForOcclusion, getImageOcclusionNote } from "@generated/backend";
 import * as tr from "@generated/ftl";
-import { fabric } from "fabric";
+import * as fabric from "fabric";
 import { get } from "svelte/store";
 
 import { optimumCssSizeForCanvas } from "./canvas-scale";
@@ -20,6 +20,7 @@ import { showToast } from "./toast-utils.svelte";
 import { addShapesToCanvasFromCloze } from "./tools/add-from-cloze";
 import {
     enableSelectable,
+    enableUniformScaling,
     makeMaskTransparent,
     makeShapesRemainInCanvas,
     moveShapeToCanvasBoundaries,
@@ -100,29 +101,41 @@ function initCanvas(): fabric.Canvas {
     tagsWritable.set([]);
     globalThis.canvas = canvas;
     undoStack.setCanvas(canvas);
-    // find object per-pixel basis rather than according to bounding box,
-    // allow click through transparent area
-    fabric.Object.prototype.perPixelTargetFind = true;
-    // Disable uniform scaling
-    canvas.uniformScaling = false;
-    canvas.uniScaleKey = "none";
-    // disable object caching
-    fabric.Object.prototype.objectCaching = false;
-    // add a border to corner to handle blend of control
-    fabric.Object.prototype.transparentCorners = false;
-    fabric.Object.prototype.cornerStyle = "circle";
-    fabric.Object.prototype.cornerStrokeColor = "#000000";
-    fabric.Object.prototype.padding = 8;
-    // snap rotation around 0 by +-3deg
-    fabric.Object.prototype.snapAngle = 360;
-    fabric.Object.prototype.snapThreshold = 3;
-    // populate canvas.targets with subtargets during mouse events
-    fabric.Group.prototype.subTargetCheck = true;
-    // disable rotation when selecting
-    canvas.on("selection:created", () => {
-        const g = canvas.getActiveObject();
-        if (g && g instanceof fabric.Group) { g.setControlsVisibility({ mtr: false }); }
+    // Stored clozes use the upper left corner. Fabric 7 defaults to the center.
+    Object.assign(fabric.FabricObject.ownDefaults, {
+        originX: "left",
+        originY: "top",
+        perPixelTargetFind: true,
+        objectCaching: false,
+        transparentCorners: false,
+        cornerStyle: "circle",
+        cornerStrokeColor: "#000000",
+        padding: 8,
+        snapAngle: 360,
+        snapThreshold: 3,
     });
+    fabric.FabricObject.customProperties = ["id", "ordinal"];
+    fabric.Group.ownDefaults.subTargetCheck = true;
+    canvas.uniformScaling = false;
+    canvas.uniScaleKey = null;
+
+    const containsText = (obj: fabric.FabricObject): boolean =>
+        obj instanceof fabric.IText
+        || (obj instanceof fabric.Group && obj.getObjects().some(containsText));
+
+    const onSelection = () => {
+        const g = canvas.getActiveObject();
+        if (!(g instanceof fabric.Group)) { return; }
+        // disable rotation when selecting
+        g.setControlsVisibility({ mtr: false });
+        // lock aspect ratio if any text object is selected
+        if (g.getObjects().some(containsText)) {
+            enableUniformScaling(canvas, g);
+        }
+    };
+
+    canvas.on("selection:created", onSelection);
+    canvas.on("selection:updated", onSelection);
     canvas.on("object:modified", (evt) => {
         if (evt.target instanceof fabric.Polygon) {
             modifiedPolygon(canvas, evt.target);

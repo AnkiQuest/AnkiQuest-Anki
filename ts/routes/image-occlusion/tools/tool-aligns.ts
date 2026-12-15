@@ -1,7 +1,7 @@
 // Copyright: Anki Software, LLC and contributors
 // License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
 
-import type { fabric } from "fabric";
+import * as fabric from "fabric";
 
 export const alignLeft = (canvas: fabric.Canvas): void => {
     const activeObject = canvas.getActiveObject();
@@ -9,7 +9,7 @@ export const alignLeft = (canvas: fabric.Canvas): void => {
         return;
     }
 
-    if (activeObject.type == "activeSelection") {
+    if (activeObject instanceof fabric.ActiveSelection) {
         alignLeftGroup(canvas, activeObject as fabric.ActiveSelection);
     } else {
         activeObject.set({ left: 0 });
@@ -25,7 +25,7 @@ export const alignHorizontalCenter = (canvas: fabric.Canvas): void => {
         return;
     }
 
-    if (activeObject.type == "activeSelection") {
+    if (activeObject instanceof fabric.ActiveSelection) {
         alignHorizontalCenterGroup(canvas, activeObject as fabric.ActiveSelection);
     } else {
         activeObject.set({ left: (canvas.width!) / 2 - (activeObject.width!) / 2 });
@@ -41,7 +41,7 @@ export const alignRight = (canvas: fabric.Canvas): void => {
         return;
     }
 
-    if (activeObject.type == "activeSelection") {
+    if (activeObject instanceof fabric.ActiveSelection) {
         alignRightGroup(canvas, activeObject as fabric.ActiveSelection);
     } else {
         activeObject.set({ left: canvas.getWidth() - activeObject.width! });
@@ -56,7 +56,7 @@ export const alignTop = (canvas: fabric.Canvas): void => {
     if (!activeObject) {
         return;
     }
-    if (activeObject.type == "activeSelection") {
+    if (activeObject instanceof fabric.ActiveSelection) {
         alignTopGroup(canvas, activeObject as fabric.ActiveSelection);
     } else {
         activeObject.set({ top: 0 });
@@ -71,7 +71,7 @@ export const alignVerticalCenter = (canvas: fabric.Canvas): void => {
     if (!activeObject) {
         return;
     }
-    if (activeObject.type == "activeSelection") {
+    if (activeObject instanceof fabric.ActiveSelection) {
         alignVerticalCenterGroup(canvas, activeObject as fabric.ActiveSelection);
     } else {
         activeObject.set({ top: canvas.getHeight() / 2 - activeObject.height! / 2 });
@@ -86,7 +86,7 @@ export const alignBottom = (canvas: fabric.Canvas): void => {
     if (!activeObject) {
         return;
     }
-    if (activeObject.type == "activeSelection") {
+    if (activeObject instanceof fabric.ActiveSelection) {
         alignBottomGroup(canvas, activeObject as fabric.ActiveSelection);
     } else {
         activeObject.set({ top: canvas.height! - activeObject.height! });
@@ -98,7 +98,7 @@ export const alignBottom = (canvas: fabric.Canvas): void => {
 
 // group aligns
 
-const alignLeftGroup = (canvas: fabric.Canvas, group: fabric.ICollection<fabric.Object>) => {
+const alignLeftGroup = (canvas: fabric.Canvas, group: fabric.ActiveSelection) => {
     const objects = group.getObjects();
     let leftmostShape = objects[0];
 
@@ -114,7 +114,7 @@ const alignLeftGroup = (canvas: fabric.Canvas, group: fabric.ICollection<fabric.
     });
 };
 
-const alignRightGroup = (canvas: fabric.Canvas, group: fabric.ICollection<fabric.Object>): void => {
+const alignRightGroup = (canvas: fabric.Canvas, group: fabric.ActiveSelection): void => {
     const objects = group.getObjects();
     let rightmostShape = objects[0];
 
@@ -130,7 +130,7 @@ const alignRightGroup = (canvas: fabric.Canvas, group: fabric.ICollection<fabric
     });
 };
 
-const alignTopGroup = (canvas: fabric.Canvas, group: fabric.ICollection<fabric.Object>): void => {
+const alignTopGroup = (canvas: fabric.Canvas, group: fabric.ActiveSelection): void => {
     const objects = group.getObjects();
     let topmostShape = objects[0];
 
@@ -146,7 +146,7 @@ const alignTopGroup = (canvas: fabric.Canvas, group: fabric.ICollection<fabric.O
     });
 };
 
-const alignBottomGroup = (canvas: fabric.Canvas, group: fabric.ICollection<fabric.Object>): void => {
+const alignBottomGroup = (canvas: fabric.Canvas, group: fabric.ActiveSelection): void => {
     const objects = group.getObjects();
     let bottommostShape = objects[0];
 
@@ -164,7 +164,7 @@ const alignBottomGroup = (canvas: fabric.Canvas, group: fabric.ICollection<fabri
     });
 };
 
-const alignHorizontalCenterGroup = (canvas: fabric.Canvas, group: fabric.ICollection<fabric.Object>) => {
+const alignHorizontalCenterGroup = (canvas: fabric.Canvas, group: fabric.ActiveSelection) => {
     const objects = group.getObjects();
     let leftmostShape = objects[0];
     let rightmostShape = objects[0];
@@ -185,7 +185,7 @@ const alignHorizontalCenterGroup = (canvas: fabric.Canvas, group: fabric.ICollec
     });
 };
 
-const alignVerticalCenterGroup = (canvas: fabric.Canvas, group: fabric.ICollection<fabric.Object>) => {
+const alignVerticalCenterGroup = (canvas: fabric.Canvas, group: fabric.ActiveSelection) => {
     const objects = group.getObjects();
     let topmostShape = objects[0];
     let bottommostShape = objects[0];

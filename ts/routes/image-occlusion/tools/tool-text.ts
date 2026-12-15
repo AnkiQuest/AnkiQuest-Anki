@@ -1,7 +1,7 @@
 // Copyright: Anki Software, LLC and contributors
 // License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
 
-import { fabric } from "fabric";
+import * as fabric from "fabric";
 import { get } from "svelte/store";
 
 import type { Callback } from "@tslib/helpers";
@@ -28,7 +28,7 @@ export const drawText = (canvas: fabric.Canvas, onActivated: Callback): void => 
         if (o.target) {
             return;
         }
-        const pointer = canvas.getPointer(o.e);
+        const pointer = canvas.getScenePoint(o.e);
 
         if (!isPointerInBoundingBox(pointer)) {
             return;

@@ -1,7 +1,7 @@
 // Copyright: Anki Software, LLC and contributors
 // License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
 
-import { fabric } from "fabric";
+import * as fabric from "fabric";
 
 import { SHAPE_MASK_COLOR } from "../tools/lib";
 import type { ConstructorParams, Size } from "../types";
@@ -29,7 +29,6 @@ export class Polygon extends Shape {
 
     toFabric(size: Size): fabric.Polygon {
         const absolute = this.toAbsolute(size);
-        // @ts-expect-error absolute is our own object not a fabric.Polygon
         return new fabric.Polygon(absolute.points, absolute);
     }
 
