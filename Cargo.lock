@@ -1387,7 +1387,7 @@ dependencies = [
 [[package]]
 name = "fsrs"
 version = "7.0.0"
-source = "git+https://github.com/open-spaced-repetition/fsrs-rs.git?rev=d06925898dd8e6a341f4071c68e609bb260517ab#d06925898dd8e6a341f4071c68e609bb260517ab"
+source = "git+https://github.com/open-spaced-repetition/fsrs-rs.git?rev=dfb357e561f092bd8223a79a005759626ebc00e8#dfb357e561f092bd8223a79a005759626ebc00e8"
 dependencies = [
  "bytemuck",
  "itertools 0.15.0",
@@ -3310,7 +3310,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b6e4d69d0fa3e7f6f9cf6b53a0e83e4fc99ba3586f65ce166cff30bd13bb4ad2"
 dependencies = [
  "heck",
- "itertools 0.15.0",
+ "itertools 0.13.0",
  "log",
  "multimap",
  "petgraph",
@@ -3329,7 +3329,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1ad9c5423459fa2f729b8d9235fab810aa29628b171467744fc86d21460ad70d"
 dependencies = [
  "anyhow",
- "itertools 0.15.0",
+ "itertools 0.13.0",
  "proc-macro2",
  "quote",
  "syn 2.0.119",
@@ -4476,7 +4476,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "32497e9a4c7b38532efcdebeef879707aa9f794296a4f0244f6f69e9bc8574bd"
 dependencies = [
  "fastrand",
- "getrandom 0.4.2",
+ "getrandom 0.3.3",
  "once_cell",
  "rustix",
  "windows-sys 0.52.0",
