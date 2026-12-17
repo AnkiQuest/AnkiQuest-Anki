@@ -260,13 +260,18 @@ impl Collection {
                     serde_json::to_string(&choices.keys().map(|id| id.0).collect::<Vec<_>>())?,
                 ],
             )?;
-            self.storage.with_searched_notes_table(|| {
+            // The search_nids table is built by hand: master's search writer
+            // fills it from a search string, and this export has search_cids instead.
+            self.storage.setup_searched_notes_table()?;
+            let copied = (|| {
                 self.storage.db.execute(
                     "insert into search_nids select distinct nid from cards where id in search_cids",
                     [],
                 )?;
                 self.copy_campaign_selection(&mut snapshot, &choices)
-            })
+            })();
+            self.storage.clear_searched_notes_table()?;
+            copied
         })?;
         snapshot.set_creation_stamp(self.storage.creation_stamp()?)?;
         snapshot.set_creation_utc_offset(self.get_creation_utc_offset())?;
