@@ -26,9 +26,10 @@ fn sharing_key(id: Option<i64>, name: &str) -> String {
     }
 }
 
-/// Rename structural field references in a selected layout, including filtered and
-/// conditional references. Never send an unparseable layout or an unknown field name
-/// that the export could not anonymize. Free-form literal layout text is selected content.
+/// Rename structural field references in a selected layout, including filtered
+/// and conditional references. Never send an unparseable layout or an unknown
+/// field name that the export could not anonymize. Free-form literal layout
+/// text is selected content.
 fn campaign_layout(layout: &mut String, fields: &HashMap<String, Option<String>>) -> Result<()> {
     let Ok(mut parsed) = ParsedTemplate::from_text(layout) else {
         crate::invalid_input!("cannot anonymize a selected layout with invalid template syntax");
@@ -717,7 +718,10 @@ mod tests {
             selections: vec![CampaignNotetypeSelection {
                 notetype_id: nt.id.0,
                 fields: vec![],
-                templates: vec![sharing_key(nt.templates[0].config.id, &nt.templates[0].name)],
+                templates: vec![sharing_key(
+                    nt.templates[0].config.id,
+                    &nt.templates[0].name,
+                )],
             }],
         })?;
         let mut archive =
@@ -739,7 +743,10 @@ mod tests {
         let copied = copy.get_notetype(nt.id)?.unwrap();
         let layout = &copied.templates[0].config;
         assert_eq!(copied.fields[0].name, "Field 0");
-        assert_eq!(layout.q_format, "{{#Field 0}} {{type:Field 0}} {{/Field 0}}");
+        assert_eq!(
+            layout.q_format,
+            "{{#Field 0}} {{type:Field 0}} {{/Field 0}}"
+        );
         assert_eq!(
             layout.a_format,
             "{{FrontSide}} {{^Field 0}} {{Field 1}} {{/Field 0}}"
