@@ -6,7 +6,7 @@
         "path": "node_modules/@asamuzakjp/css-color",
         "licenseFile": "node_modules/@asamuzakjp/css-color/LICENSE"
     },
-    "@bufbuild/protobuf@1.10.0": {
+    "@bufbuild/protobuf@1.10.1": {
         "licenses": "(Apache-2.0 AND BSD-3-Clause)",
         "repository": "https://github.com/bufbuild/protobuf-es",
         "path": "node_modules/@bufbuild/protobuf",
@@ -108,7 +108,7 @@
         "path": "node_modules/bootstrap",
         "licenseFile": "node_modules/bootstrap/LICENSE"
     },
-    "codemirror@5.65.18": {
+    "codemirror@5.65.21": {
         "licenses": "MIT",
         "repository": "https://github.com/codemirror/CodeMirror",
         "publisher": "Marijn Haverbeke",
