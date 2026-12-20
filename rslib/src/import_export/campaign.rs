@@ -306,7 +306,7 @@ impl Collection {
             nt.name = format!("Note type {}", nt.id.0);
             fields_by_type.insert(nt.id, (nt.config.sort_field_idx as usize, fields));
             let mut has_template = false;
-            for template in &mut nt.templates {
+            for (index, template) in nt.templates.iter_mut().enumerate() {
                 if choice
                     .templates
                     .contains(&sharing_key(template.config.id, &template.name))
@@ -317,6 +317,9 @@ impl Collection {
                 } else {
                     template.config = Default::default();
                 }
+                // The original template name is user text, even when its layout is selected.
+                // Match the source choice first, then retain only its ordinal.
+                template.name = format!("Template {index}");
             }
             if !has_template {
                 nt.config.css.clear();
@@ -473,6 +476,7 @@ mod tests {
         let mut source = Collection::new();
         let mut nt = source.basic_notetype();
         nt.fields[1].config.description = "private-description-8672".into();
+        nt.templates[0].name = "private-selected-template-name-8672".into();
         source.update_notetype(&mut nt, false)?;
         let mut excluded = source.basic_notetype();
         excluded.id = NotetypeId(0);
@@ -548,6 +552,7 @@ mod tests {
         )?;
         for marker in [
             "private-description-8672",
+            "private-selected-template-name-8672",
             "private-notetype-8672",
             "private-fieldname-8672",
             "private-template-8672",
@@ -615,6 +620,11 @@ mod tests {
         for (index, field) in copied_nt.fields.iter().enumerate() {
             assert_eq!(field.name, format!("Field {index}"));
         }
+        assert_eq!(copied_nt.templates[0].name, "Template 0");
+        assert_eq!(
+            source.get_notetype(nt.id)?.unwrap().templates[0].name,
+            "private-selected-template-name-8672"
+        );
         // With no template selected the styling text counts as user text too, so the
         // copy keeps the structure but drops the css and the latex scaffolding.
         let mut expected_config = nt.config.clone();
