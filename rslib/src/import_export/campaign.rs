@@ -430,8 +430,13 @@ mod tests {
         })?;
         // The tests read the package back; a zip error here is a test failure, not
         // AnkiError.
-        let mut archive = ZipArchive::new(File::open(package)?).expect("the package is a zip archive");
-        let bytes = zstd::decode_all(archive.by_name("collection.anki21b").expect("the collection is inside"))?;
+        let mut archive =
+            ZipArchive::new(File::open(package)?).expect("the package is a zip archive");
+        let bytes = zstd::decode_all(
+            archive
+                .by_name("collection.anki21b")
+                .expect("the collection is inside"),
+        )?;
         for marker in [
             "private-sort-field-8672",
             "private-layout-8672",
@@ -534,8 +539,13 @@ mod tests {
         })?;
         // The tests read the package back; a zip error here is a test failure, not
         // AnkiError.
-        let mut archive = ZipArchive::new(File::open(package)?).expect("the package is a zip archive");
-        let bytes = zstd::decode_all(archive.by_name("collection.anki21b").expect("the collection is inside"))?;
+        let mut archive =
+            ZipArchive::new(File::open(package)?).expect("the package is a zip archive");
+        let bytes = zstd::decode_all(
+            archive
+                .by_name("collection.anki21b")
+                .expect("the collection is inside"),
+        )?;
         for marker in [
             "private-description-8672",
             "private-notetype-8672",
@@ -661,8 +671,13 @@ mod tests {
         })?;
         // The tests read the package back; a zip error here is a test failure, not
         // AnkiError.
-        let mut archive = ZipArchive::new(File::open(package)?).expect("the package is a zip archive");
-        let bytes = zstd::decode_all(archive.by_name("collection.anki21b").expect("the collection is inside"))?;
+        let mut archive =
+            ZipArchive::new(File::open(package)?).expect("the package is a zip archive");
+        let bytes = zstd::decode_all(
+            archive
+                .by_name("collection.anki21b")
+                .expect("the collection is inside"),
+        )?;
         for marker in ["private-guid-8672", "private-stale-sort-8672"] {
             assert!(
                 !bytes.windows(marker.len()).any(|w| w == marker.as_bytes()),
