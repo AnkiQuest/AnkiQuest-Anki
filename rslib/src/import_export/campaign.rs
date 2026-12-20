@@ -646,6 +646,74 @@ mod tests {
     }
 
     #[test]
+    fn selected_campaign_layouts_use_anonymized_field_references() -> Result<()> {
+        let mut source = Collection::new();
+        let mut nt = source.basic_notetype();
+        let private = "private-selected-field-5927";
+        nt.fields[0].name = private.into();
+        source.update_notetype(&mut nt, false)?;
+        nt.templates[0].config.q_format = concat!(
+            "{{#private-selected-field-5927}} ",
+            "{{type:private-selected-field-5927}} ",
+            "{{/private-selected-field-5927}}",
+        )
+        .into();
+        nt.templates[0].config.a_format = concat!(
+            "{{FrontSide}} {{^private-selected-field-5927}} ",
+            "{{Back}} {{/private-selected-field-5927}}",
+        )
+        .into();
+        nt.templates[0].config.q_format_browser = "{{private-selected-field-5927}}".into();
+        nt.templates[0].config.a_format_browser = "{{Back}}".into();
+        source.update_notetype(&mut nt, false)?;
+        let note = NoteAdder::new(&nt)
+            .fields(&["private-content-5927", "another private-content-5927"])
+            .add(&mut source);
+        let card = source.storage.all_cards_of_note(note.id)?.remove(0);
+        let dir = tempfile::tempdir()?;
+        let package = dir.path().join("campaign.colpkg");
+        source.write_campaign_package(ExportCampaignPackageRequest {
+            out_path: package.to_str().unwrap().into(),
+            collection_id: "test-donor".into(),
+            home_deck_ids: vec![card.original_or_current_deck_id().0],
+            selections: vec![CampaignNotetypeSelection {
+                notetype_id: nt.id.0,
+                fields: vec![],
+                templates: vec![sharing_key(nt.templates[0].config.id, &nt.templates[0].name)],
+            }],
+        })?;
+        let mut archive =
+            ZipArchive::new(File::open(package)?).expect("the package is a zip archive");
+        let bytes = zstd::decode_all(
+            archive
+                .by_name("collection.anki21b")
+                .expect("the collection is inside"),
+        )?;
+        for marker in [private, "private-content-5927"] {
+            assert!(
+                !bytes.windows(marker.len()).any(|w| w == marker.as_bytes()),
+                "{marker}"
+            );
+        }
+        let db = dir.path().join("copy.anki2");
+        std::fs::write(&db, bytes)?;
+        let mut copy = CollectionBuilder::new(db).build()?;
+        let copied = copy.get_notetype(nt.id)?.unwrap();
+        let layout = &copied.templates[0].config;
+        assert_eq!(copied.fields[0].name, "Field 0");
+        assert_eq!(layout.q_format, "{{#Field 0}} {{type:Field 0}} {{/Field 0}}");
+        assert_eq!(
+            layout.a_format,
+            "{{FrontSide}} {{^Field 0}} {{Field 1}} {{/Field 0}}"
+        );
+        assert_eq!(layout.q_format_browser, "{{Field 0}}");
+        assert_eq!(layout.a_format_browser, "{{Field 1}}");
+        assert_eq!(source.get_notetype(nt.id)?.unwrap().fields[0].name, private);
+        assert_eq!(source.get_notetype(nt.id)?.unwrap().templates, nt.templates);
+        Ok(())
+    }
+
+    #[test]
     fn history_only_campaign_drops_all_note_text_and_layout() -> Result<()> {
         let mut source = Collection::new();
         let mut nt = source.basic_notetype();
