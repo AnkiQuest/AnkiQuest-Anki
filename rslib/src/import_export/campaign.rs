@@ -371,10 +371,8 @@ impl Collection {
                 field.name = name;
             }
             if choice.notetype_name.as_deref() != Some(nt.name.as_str()) {
-                nt.name = reserve_campaign_name(
-                    &mut reserved_types,
-                    format!("Note type {}", nt.id.0),
-                );
+                nt.name =
+                    reserve_campaign_name(&mut reserved_types, format!("Note type {}", nt.id.0));
             }
             fields_by_type.insert(nt.id, (nt.config.sort_field_idx as usize, fields));
             let mut has_template = false;
@@ -867,7 +865,9 @@ mod tests {
                 );
             }
             assert_eq!(
-                bytes.windows(type_name.len()).any(|w| w == type_name.as_bytes()),
+                bytes
+                    .windows(type_name.len())
+                    .any(|w| w == type_name.as_bytes()),
                 current
             );
             let db = dir.path().join(format!("copy-{index}.anki2"));
@@ -920,7 +920,10 @@ mod tests {
             selections: vec![CampaignNotetypeSelection {
                 notetype_id: nt.id.0,
                 field_names: vec![sharing_key(nt.fields[1].config.id, &nt.fields[1].name)],
-                templates: vec![sharing_key(nt.templates[0].config.id, &nt.templates[0].name)],
+                templates: vec![sharing_key(
+                    nt.templates[0].config.id,
+                    &nt.templates[0].name,
+                )],
                 ..Default::default()
             }],
         })?;
@@ -1007,8 +1010,14 @@ mod tests {
             copy.get_notetype(hidden.id)?.unwrap().name,
             format!("Note type {}+", hidden.id.0)
         );
-        assert_eq!(copy.storage.get_note(shared_note.id)?.unwrap().fields(), &["", ""]);
-        assert_eq!(copy.storage.get_note(hidden_note.id)?.unwrap().fields(), &["", ""]);
+        assert_eq!(
+            copy.storage.get_note(shared_note.id)?.unwrap().fields(),
+            &["", ""]
+        );
+        assert_eq!(
+            copy.storage.get_note(hidden_note.id)?.unwrap().fields(),
+            &["", ""]
+        );
         Ok(())
     }
 
