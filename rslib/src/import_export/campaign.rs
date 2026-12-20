@@ -428,7 +428,8 @@ mod tests {
                 templates: vec![],
             }],
         })?;
-        // The tests read the package back; a zip error here is a test failure, not AnkiError.
+        // The tests read the package back; a zip error here is a test failure, not
+        // AnkiError.
         let mut archive = ZipArchive::new(File::open(package)?).expect("the package is a zip archive");
         let bytes = zstd::decode_all(archive.by_name("collection.anki21b").expect("the collection is inside"))?;
         for marker in [
@@ -531,7 +532,8 @@ mod tests {
                 templates: vec![],
             }],
         })?;
-        // The tests read the package back; a zip error here is a test failure, not AnkiError.
+        // The tests read the package back; a zip error here is a test failure, not
+        // AnkiError.
         let mut archive = ZipArchive::new(File::open(package)?).expect("the package is a zip archive");
         let bytes = zstd::decode_all(archive.by_name("collection.anki21b").expect("the collection is inside"))?;
         for marker in [
@@ -603,7 +605,14 @@ mod tests {
         for (index, field) in copied_nt.fields.iter().enumerate() {
             assert_eq!(field.name, format!("Field {index}"));
         }
-        assert_eq!(copied_nt.config, nt.config);
+        // With no template selected the styling text counts as user text too, so the
+        // copy keeps the structure but drops the css and the latex scaffolding.
+        let mut expected_config = nt.config.clone();
+        expected_config.css.clear();
+        expected_config.latex_pre.clear();
+        expected_config.latex_post.clear();
+        expected_config.other.clear();
+        assert_eq!(copied_nt.config, expected_config);
         let copied_note = copy.storage.get_note(note.id)?.unwrap();
         assert!(copied_note.tags.is_empty());
         assert_eq!(copied_note.fields(), note.fields());
@@ -650,7 +659,8 @@ mod tests {
                 templates: vec![],
             }],
         })?;
-        // The tests read the package back; a zip error here is a test failure, not AnkiError.
+        // The tests read the package back; a zip error here is a test failure, not
+        // AnkiError.
         let mut archive = ZipArchive::new(File::open(package)?).expect("the package is a zip archive");
         let bytes = zstd::decode_all(archive.by_name("collection.anki21b").expect("the collection is inside"))?;
         for marker in ["private-guid-8672", "private-stale-sort-8672"] {
