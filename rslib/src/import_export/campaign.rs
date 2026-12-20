@@ -2,6 +2,7 @@
 // License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
 
 use std::collections::HashMap;
+use std::collections::HashSet;
 use std::path::Path;
 
 use anki_proto::import_export::campaign_review_counts::Group;
@@ -10,6 +11,7 @@ use anki_proto::import_export::CampaignReviewCounts;
 use anki_proto::import_export::ExportCampaignPackageRequest;
 use serde_json::Map;
 use serde_json::Value;
+use unicase::UniCase;
 
 use super::gather::ExchangeData;
 use crate::deckconfig::DeckConfigInner;
@@ -26,10 +28,20 @@ fn sharing_key(id: Option<i64>, name: &str) -> String {
     }
 }
 
+/// Match Anki's case-insensitive uniqueness rule. Reserve selected real
+/// names before creating replacements, so a collision never changes a name
+/// the player explicitly selected or reuses another field's name.
+fn reserve_campaign_name(reserved: &mut HashSet<UniCase<String>>, mut name: String) -> String {
+    while !reserved.insert(UniCase::new(name.clone())) {
+        name.push('+');
+    }
+    name
+}
+
 /// Rename structural field references in a selected layout, including filtered
 /// and conditional references. Never send an unparseable layout or an unknown
-/// field name that the export could not anonymize. Free-form literal layout
-/// text is selected content.
+/// field reference. Only separately selected names survive the mapping.
+/// Free-form literal layout text is selected content.
 fn campaign_layout(layout: &mut String, fields: &HashMap<String, Option<String>>) -> Result<()> {
     let Ok(mut parsed) = ParsedTemplate::from_text(layout) else {
         crate::invalid_input!("cannot anonymize a selected layout with invalid template syntax");
@@ -306,6 +318,17 @@ impl Collection {
     ) -> Result<()> {
         let mut fields_by_type = HashMap::new();
         let mut notetypes = self.storage.get_notetypes_for_search_notes()?;
+        // Reserve explicitly selected existing note type names before assigning
+        // any synthetic names. Old selections cannot match a renamed type.
+        let mut reserved_types: HashSet<_> = notetypes
+            .iter()
+            .filter(|nt| {
+                choices
+                    .get(&nt.id)
+                    .is_some_and(|choice| choice.notetype_name.as_deref() == Some(nt.name.as_str()))
+            })
+            .map(|nt| UniCase::new(nt.name.clone()))
+            .collect();
         for nt in &mut notetypes {
             let choice = choices.get(&nt.id).or_not_found(nt.id)?;
             let fields: Vec<bool> = nt
@@ -313,23 +336,46 @@ impl Collection {
                 .iter()
                 .map(|f| choice.fields.contains(&sharing_key(f.config.id, &f.name)))
                 .collect();
-            let field_renames: HashMap<_, _> = nt
+            // Sharing field text and sharing its name are independent. Match
+            // the exact source key before renaming; reserve every selected
+            // name so anonymized ordinals cannot collide with them.
+            let shared_names: Vec<_> = nt
                 .fields
                 .iter()
-                .enumerate()
-                .map(|(index, field)| (field.name.clone(), Some(format!("Field {index}"))))
+                .map(|field| {
+                    choice
+                        .field_names
+                        .contains(&sharing_key(field.config.id, &field.name))
+                })
                 .collect();
+            let mut reserved_fields: HashSet<_> = nt
+                .fields
+                .iter()
+                .zip(&shared_names)
+                .filter(|(_, shared)| **shared)
+                .map(|(field, _)| UniCase::new(field.name.clone()))
+                .collect();
+            let mut field_renames = HashMap::new();
             for (index, field) in nt.fields.iter_mut().enumerate() {
-                // Only the field text is selected. Editor preferences and
-                // arbitrary extension data belong to the source collection.
+                // Editor preferences and arbitrary extension data are never
+                // selected, even when the name or field text is shared.
                 field.config.description.clear();
                 field.config.font_name.clear();
                 field.config.other.clear();
-                // The names are not shared either: the field's ordinal and the
-                // note type's id are all a review history needs.
-                field.name = format!("Field {index}");
+                let name = if shared_names[index] {
+                    field.name.clone()
+                } else {
+                    reserve_campaign_name(&mut reserved_fields, format!("Field {index}"))
+                };
+                field_renames.insert(field.name.clone(), Some(name.clone()));
+                field.name = name;
             }
-            nt.name = format!("Note type {}", nt.id.0);
+            if choice.notetype_name.as_deref() != Some(nt.name.as_str()) {
+                nt.name = reserve_campaign_name(
+                    &mut reserved_types,
+                    format!("Note type {}", nt.id.0),
+                );
+            }
             fields_by_type.insert(nt.id, (nt.config.sort_field_idx as usize, fields));
             let mut has_template = false;
             for (index, template) in nt.templates.iter_mut().enumerate() {
