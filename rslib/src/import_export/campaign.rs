@@ -646,6 +646,72 @@ mod tests {
     }
 
     #[test]
+    fn history_only_campaign_drops_all_note_text_and_layout() -> Result<()> {
+        let mut source = Collection::new();
+        let mut nt = source.basic_notetype();
+        nt.name = "private-history-type-9183".into();
+        nt.fields[0].name = "private-history-field-9183".into();
+        nt.templates[0].name = "private-history-template-9183".into();
+        nt.templates[0].config.q_format =
+            "{{private-history-field-9183}} private-history-layout-9183".into();
+        nt.templates[0].config.a_format =
+            "{{FrontSide}} {{Back}} private-history-answer-9183".into();
+        nt.config.css = "/* private-history-style-9183 */".into();
+        source.update_notetype(&mut nt, false)?;
+        let note = NoteAdder::new(&nt)
+            .fields(&["private-history-front-9183", "private-history-back-9183"])
+            .add(&mut source);
+        let card = source.storage.all_cards_of_note(note.id)?.remove(0);
+        let review = RevlogEntry {
+            id: RevlogId(9183),
+            cid: card.id,
+            button_chosen: 3,
+            ..Default::default()
+        };
+        source.storage.add_revlog_entry(&review, false)?;
+        let dir = tempfile::tempdir()?;
+        let package = dir.path().join("history.colpkg");
+        source.write_campaign_package(ExportCampaignPackageRequest {
+            out_path: package.to_str().unwrap().into(),
+            collection_id: "test-donor".into(),
+            home_deck_ids: vec![card.original_or_current_deck_id().0],
+            selections: vec![CampaignNotetypeSelection {
+                notetype_id: nt.id.0,
+                fields: vec![],
+                templates: vec![],
+            }],
+        })?;
+        let mut archive =
+            ZipArchive::new(File::open(package)?).expect("the package is a zip archive");
+        let bytes = zstd::decode_all(
+            archive
+                .by_name("collection.anki21b")
+                .expect("the collection is inside"),
+        )?;
+        let marker = b"private-history-";
+        assert!(!bytes.windows(marker.len()).any(|window| window == marker));
+        let db = dir.path().join("copy.anki2");
+        std::fs::write(&db, bytes)?;
+        let copy = CollectionBuilder::new(db).build()?;
+        let copied_note = copy.storage.get_note(note.id)?.unwrap();
+        assert_eq!(copied_note.fields(), &["", ""]);
+        assert_eq!(copied_note.checksum, Some(field_checksum("")));
+        assert_eq!(copy.storage.all_cards_of_note(note.id)?, [card]);
+        assert_eq!(
+            copy.storage.get_all_revlog_entries_in_card_order()?,
+            [review]
+        );
+        let copied_nt = copy.get_notetype(nt.id)?.unwrap();
+        assert_eq!(copied_nt.name, format!("Note type {}", nt.id.0));
+        assert_eq!(copied_nt.fields[0].name, "Field 0");
+        assert_eq!(copied_nt.templates[0].name, "Template 0");
+        assert!(copied_nt.templates[0].config.q_format.is_empty());
+        assert!(copied_nt.config.css.is_empty());
+        assert_eq!(source.storage.get_note(note.id)?.unwrap(), note);
+        Ok(())
+    }
+
+    #[test]
     fn campaign_replaces_guid_and_recomputes_stale_sort_field_and_checksum() -> Result<()> {
         let mut source = Collection::new();
         let mut nt = source.basic_notetype();
