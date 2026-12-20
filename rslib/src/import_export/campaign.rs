@@ -692,7 +692,7 @@ mod tests {
         assert!(!bytes.windows(marker.len()).any(|window| window == marker));
         let db = dir.path().join("copy.anki2");
         std::fs::write(&db, bytes)?;
-        let copy = CollectionBuilder::new(db).build()?;
+        let mut copy = CollectionBuilder::new(db).build()?;
         let copied_note = copy.storage.get_note(note.id)?.unwrap();
         assert_eq!(copied_note.fields(), &["", ""]);
         assert_eq!(copied_note.checksum, Some(field_checksum("")));
