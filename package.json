@@ -63,13 +63,8 @@
         "tslib": "^2.9.1",
         "tsx": "^4.23.15",
         "typescript": "^6.0.0",
-<<<<<<< HEAD
         "vite": "^8.4.1",
         "vitest": "^5"
-=======
-        "vite": "^8.3.7",
-        "vitest": "^4"
->>>>>>> fd8bcb46cefe2f8178b28b181c06e73e36d994ec
     },
     "dependencies": {
         "@bufbuild/protobuf": "^1.2.1",
