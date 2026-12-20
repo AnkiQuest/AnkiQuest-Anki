@@ -14,7 +14,9 @@ use serde_json::Value;
 use super::gather::ExchangeData;
 use crate::deckconfig::DeckConfigInner;
 use crate::notes::field_checksum;
+use crate::notetype::SPECIAL_FIELDS;
 use crate::prelude::*;
+use crate::template::ParsedTemplate;
 use crate::text::strip_html_preserving_media_filenames;
 
 fn sharing_key(id: Option<i64>, name: &str) -> String {
@@ -22,6 +24,23 @@ fn sharing_key(id: Option<i64>, name: &str) -> String {
         Some(id) => format!("id:{id}:{name}"),
         None => format!("name:{name}"),
     }
+}
+
+/// Rename structural field references in a selected layout, including filtered and
+/// conditional references. Never send an unparseable layout or an unknown field name
+/// that the export could not anonymize. Free-form literal layout text is selected content.
+fn campaign_layout(layout: &mut String, fields: &HashMap<String, Option<String>>) -> Result<()> {
+    let Ok(mut parsed) = ParsedTemplate::from_text(layout) else {
+        crate::invalid_input!("cannot anonymize a selected layout with invalid template syntax");
+    };
+    if parsed.all_referenced_field_names().into_iter().any(|name| {
+        !name.is_empty() && !fields.contains_key(name) && !SPECIAL_FIELDS.contains(&name)
+    }) {
+        crate::invalid_input!("cannot anonymize a selected layout with an unknown field");
+    }
+    parsed.rename_and_remove_fields(fields);
+    *layout = parsed.template_to_string();
+    Ok(())
 }
 
 /// Replace user-written deck text. Each name component becomes `Deck <id>` of
@@ -293,6 +312,12 @@ impl Collection {
                 .iter()
                 .map(|f| choice.fields.contains(&sharing_key(f.config.id, &f.name)))
                 .collect();
+            let field_renames: HashMap<_, _> = nt
+                .fields
+                .iter()
+                .enumerate()
+                .map(|(index, field)| (field.name.clone(), Some(format!("Field {index}"))))
+                .collect();
             for (index, field) in nt.fields.iter_mut().enumerate() {
                 // Only the field text is selected. Editor preferences and
                 // arbitrary extension data belong to the source collection.
@@ -312,6 +337,10 @@ impl Collection {
                     .contains(&sharing_key(template.config.id, &template.name))
                 {
                     has_template = true;
+                    campaign_layout(&mut template.config.q_format, &field_renames)?;
+                    campaign_layout(&mut template.config.a_format, &field_renames)?;
+                    campaign_layout(&mut template.config.q_format_browser, &field_renames)?;
+                    campaign_layout(&mut template.config.a_format_browser, &field_renames)?;
                     template.config.other.clear();
                     template.config.browser_font_name.clear();
                 } else {
@@ -643,6 +672,15 @@ mod tests {
         assert_eq!(copy.storage.all_cards_of_note(note.id)?, [card]);
         assert_eq!(source.storage.get_note(note.id)?.unwrap(), note);
         Ok(())
+    }
+
+    #[test]
+    fn selected_campaign_layouts_fail_closed_on_unrecognized_references() {
+        let fields = HashMap::from([("Front".to_string(), Some("Field 0".to_string()))]);
+        for invalid in ["{{#Front}}", "{{unknown-private-reference}}"] {
+            let mut layout = invalid.to_string();
+            assert!(campaign_layout(&mut layout, &fields).is_err());
+        }
     }
 
     #[test]

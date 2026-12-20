@@ -68,7 +68,7 @@ pub(crate) const DEFAULT_CLOZE_CSS: &str = include_str!("cloze_styling.css");
 pub(crate) const DEFAULT_LATEX_HEADER: &str = include_str!("header.tex");
 pub(crate) const DEFAULT_LATEX_FOOTER: &str = r"\end{document}";
 /// New entries must be handled in render.rs/add_special_fields().
-static SPECIAL_FIELDS: LazyLock<HashSet<&'static str>> = LazyLock::new(|| {
+pub(crate) static SPECIAL_FIELDS: LazyLock<HashSet<&'static str>> = LazyLock::new(|| {
     HashSet::from_iter(vec![
         "FrontSide",
         "Card",
