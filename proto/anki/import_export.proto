@@ -39,6 +39,10 @@ message CampaignNotetypeSelection {
   // "id:<id>:<name>" keys, or "name:<name>" for legacy items without IDs.
   repeated string fields = 2;
   repeated string templates = 3;
+  // Share the current note type name only if it matches this exact selection.
+  optional string notetype_name = 4;
+  // Separate exact keys for field names; selecting field text does not select its name.
+  repeated string field_names = 5;
 }
 
 message ExportCampaignPackageRequest {

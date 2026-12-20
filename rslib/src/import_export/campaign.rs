@@ -459,6 +459,7 @@ mod tests {
                 notetype_id: nt.id.0,
                 fields: vec![sharing_key(field.config.id, &field.name)],
                 templates: vec![],
+                ..Default::default()
             }],
         })?;
         // The tests read the package back; a zip error here is a test failure, not
@@ -569,6 +570,7 @@ mod tests {
                     .map(|f| sharing_key(f.config.id, &f.name))
                     .collect(),
                 templates: vec![],
+                ..Default::default()
             }],
         })?;
         // The tests read the package back; a zip error here is a test failure, not
@@ -722,6 +724,7 @@ mod tests {
                     nt.templates[0].config.id,
                     &nt.templates[0].name,
                 )],
+                ..Default::default()
             }],
         })?;
         let mut archive =
@@ -759,6 +762,211 @@ mod tests {
     }
 
     #[test]
+    fn campaign_names_require_separate_current_selections() -> Result<()> {
+        let mut source = Collection::new();
+        let mut nt = source.basic_notetype();
+        let type_name = "private-type-name-4371";
+        let field_name = "private-field-name-4371";
+        let selected = "field 0";
+        nt.name = type_name.into();
+        nt.fields[0].name = field_name.into();
+        nt.fields[1].name = selected.into();
+        nt.templates[0].name = "private-template-name-4371".into();
+        source.update_notetype(&mut nt, false)?;
+        nt.templates[0].config.q_format = "{{private-field-name-4371}}".into();
+        nt.templates[0].config.a_format = "{{FrontSide}} {{field 0}}".into();
+        source.update_notetype(&mut nt, false)?;
+        let note = NoteAdder::new(&nt)
+            .fields(&["private-front-4371", "private-back-4371"])
+            .add(&mut source);
+        let card = source.storage.all_cards_of_note(note.id)?.remove(0);
+        let dir = tempfile::tempdir()?;
+
+        // Explicit names only: do not copy field text or real template names. The
+        // selected field deliberately collides with the first anonymized ordinal.
+        for (index, current) in [true, false].into_iter().enumerate() {
+            let package = dir.path().join(format!("names-{index}.colpkg"));
+            let notetype_name = if current { type_name } else { "old-type-name" };
+            let field_name_choice = if current { selected } else { "old-field-name" };
+            source.write_campaign_package(ExportCampaignPackageRequest {
+                out_path: package.to_str().unwrap().into(),
+                collection_id: "test-donor".into(),
+                home_deck_ids: vec![card.original_or_current_deck_id().0],
+                selections: vec![CampaignNotetypeSelection {
+                    notetype_id: nt.id.0,
+                    notetype_name: Some(notetype_name.into()),
+                    field_names: vec![sharing_key(nt.fields[1].config.id, field_name_choice)],
+                    fields: vec![],
+                    templates: vec![],
+                }],
+            })?;
+            let mut archive =
+                ZipArchive::new(File::open(package)?).expect("the package is a zip archive");
+            let bytes = zstd::decode_all(
+                archive
+                    .by_name("collection.anki21b")
+                    .expect("the collection is inside"),
+            )?;
+            for marker in [
+                field_name,
+                "private-template-name-4371",
+                "private-front-4371",
+                "private-back-4371",
+                "old-type-name",
+                "old-field-name",
+            ] {
+                assert!(
+                    !bytes.windows(marker.len()).any(|w| w == marker.as_bytes()),
+                    "{marker}"
+                );
+            }
+            assert_eq!(
+                bytes.windows(type_name.len()).any(|w| w == type_name.as_bytes()),
+                current
+            );
+            let db = dir.path().join(format!("copy-{index}.anki2"));
+            std::fs::write(&db, bytes)?;
+            let mut copy = CollectionBuilder::new(db).build()?;
+            let copied = copy.get_notetype(nt.id)?.unwrap();
+            assert_eq!(copied.templates[0].name, "Template 0");
+            assert!(copied.templates[0].config.q_format.is_empty());
+            assert_eq!(copy.storage.get_note(note.id)?.unwrap().fields(), &["", ""]);
+            if current {
+                assert_eq!(copied.name, type_name);
+                assert_eq!(copied.fields[0].name, "Field 0+");
+                assert_eq!(copied.fields[1].name, selected);
+            } else {
+                assert_eq!(copied.name, format!("Note type {}", nt.id.0));
+                assert_eq!(copied.fields[0].name, "Field 0");
+                assert_eq!(copied.fields[1].name, "Field 1");
+            }
+        }
+        let original = source.get_notetype(nt.id)?.unwrap();
+        assert_eq!(original.name, type_name);
+        assert_eq!(original.fields[0].name, field_name);
+        assert_eq!(original.fields[1].name, selected);
+        assert_eq!(source.storage.get_note(note.id)?.unwrap(), note);
+        Ok(())
+    }
+
+    #[test]
+    fn selected_campaign_layout_keeps_only_selected_names() -> Result<()> {
+        let mut source = Collection::new();
+        let mut nt = source.basic_notetype();
+        nt.fields[0].name = "private-front-name-5318".into();
+        nt.fields[1].name = "Shared Back name".into();
+        source.update_notetype(&mut nt, false)?;
+        nt.templates[0].config.q_format = "{{private-front-name-5318}}".into();
+        nt.templates[0].config.a_format = "{{FrontSide}} {{Shared Back name}}".into();
+        nt.templates[0].config.q_format_browser = "{{private-front-name-5318}}".into();
+        nt.templates[0].config.a_format_browser = "{{Shared Back name}}".into();
+        source.update_notetype(&mut nt, false)?;
+        let note = NoteAdder::new(&nt)
+            .fields(&["private-front-value-5318", "private-back-value-5318"])
+            .add(&mut source);
+        let card = source.storage.all_cards_of_note(note.id)?.remove(0);
+        let dir = tempfile::tempdir()?;
+        let package = dir.path().join("names-and-layout.colpkg");
+        source.write_campaign_package(ExportCampaignPackageRequest {
+            out_path: package.to_str().unwrap().into(),
+            collection_id: "test-donor".into(),
+            home_deck_ids: vec![card.original_or_current_deck_id().0],
+            selections: vec![CampaignNotetypeSelection {
+                notetype_id: nt.id.0,
+                field_names: vec![sharing_key(nt.fields[1].config.id, &nt.fields[1].name)],
+                templates: vec![sharing_key(nt.templates[0].config.id, &nt.templates[0].name)],
+                ..Default::default()
+            }],
+        })?;
+        let mut archive =
+            ZipArchive::new(File::open(package)?).expect("the package is a zip archive");
+        let bytes = zstd::decode_all(
+            archive
+                .by_name("collection.anki21b")
+                .expect("the collection is inside"),
+        )?;
+        for marker in [
+            "private-front-name-5318",
+            "private-front-value-5318",
+            "private-back-value-5318",
+        ] {
+            assert!(
+                !bytes.windows(marker.len()).any(|w| w == marker.as_bytes()),
+                "{marker}"
+            );
+        }
+        let db = dir.path().join("copy.anki2");
+        std::fs::write(&db, bytes)?;
+        let mut copy = CollectionBuilder::new(db).build()?;
+        let copied = copy.get_notetype(nt.id)?.unwrap();
+        assert_eq!(copied.fields[0].name, "Field 0");
+        assert_eq!(copied.fields[1].name, "Shared Back name");
+        let layout = &copied.templates[0].config;
+        assert_eq!(layout.q_format, "{{Field 0}}");
+        assert_eq!(layout.a_format, "{{FrontSide}} {{Shared Back name}}");
+        assert_eq!(layout.q_format_browser, "{{Field 0}}");
+        assert_eq!(layout.a_format_browser, "{{Shared Back name}}");
+        assert_eq!(copy.storage.get_note(note.id)?.unwrap().fields(), &["", ""]);
+        assert_eq!(source.get_notetype(nt.id)?.unwrap().templates, nt.templates);
+        Ok(())
+    }
+
+    #[test]
+    fn shared_notetype_name_does_not_collide_with_redacted_name() -> Result<()> {
+        let mut source = Collection::new();
+        let mut shared = source.basic_notetype();
+        let mut hidden = source.basic_notetype();
+        hidden.id = NotetypeId(0);
+        hidden.name = "private-second-notetype-8149".into();
+        source.add_notetype(&mut hidden, false)?;
+        // Anki compares note type names without case: reserve the explicitly
+        // selected real name before generating any replacement names.
+        shared.name = format!("note type {}", hidden.id.0);
+        source.update_notetype(&mut shared, false)?;
+        let shared_note = NoteAdder::new(&shared).fields(&["a", "b"]).add(&mut source);
+        let hidden_note = NoteAdder::new(&hidden).fields(&["c", "d"]).add(&mut source);
+        let card = source.storage.all_cards_of_note(shared_note.id)?.remove(0);
+        let dir = tempfile::tempdir()?;
+        let package = dir.path().join("two-types.colpkg");
+        source.write_campaign_package(ExportCampaignPackageRequest {
+            out_path: package.to_str().unwrap().into(),
+            collection_id: "test-donor".into(),
+            home_deck_ids: vec![card.original_or_current_deck_id().0],
+            selections: vec![
+                CampaignNotetypeSelection {
+                    notetype_id: shared.id.0,
+                    notetype_name: Some(shared.name.clone()),
+                    ..Default::default()
+                },
+                CampaignNotetypeSelection {
+                    notetype_id: hidden.id.0,
+                    ..Default::default()
+                },
+            ],
+        })?;
+        let mut archive =
+            ZipArchive::new(File::open(package)?).expect("the package is a zip archive");
+        let bytes = zstd::decode_all(
+            archive
+                .by_name("collection.anki21b")
+                .expect("the collection is inside"),
+        )?;
+        let marker = hidden.name.as_bytes();
+        assert!(!bytes.windows(marker.len()).any(|w| w == marker));
+        let db = dir.path().join("copy.anki2");
+        std::fs::write(&db, bytes)?;
+        let mut copy = CollectionBuilder::new(db).build()?;
+        assert_eq!(copy.get_notetype(shared.id)?.unwrap().name, shared.name);
+        assert_eq!(
+            copy.get_notetype(hidden.id)?.unwrap().name,
+            format!("Note type {}+", hidden.id.0)
+        );
+        assert_eq!(copy.storage.get_note(shared_note.id)?.unwrap().fields(), &["", ""]);
+        assert_eq!(copy.storage.get_note(hidden_note.id)?.unwrap().fields(), &["", ""]);
+        Ok(())
+    }
+
+    #[test]
     fn history_only_campaign_drops_all_note_text_and_layout() -> Result<()> {
         let mut source = Collection::new();
         let mut nt = source.basic_notetype();
@@ -792,6 +1000,7 @@ mod tests {
                 notetype_id: nt.id.0,
                 fields: vec![],
                 templates: vec![],
+                ..Default::default()
             }],
         })?;
         let mut archive =
@@ -856,6 +1065,7 @@ mod tests {
                     .map(|f| sharing_key(f.config.id, &f.name))
                     .collect(),
                 templates: vec![],
+                ..Default::default()
             }],
         })?;
         // The tests read the package back; a zip error here is a test failure, not
