@@ -12,6 +12,7 @@ import {
     DeckConfig_Config_SuspendedCardOrder,
     DeckConfigsForUpdate,
     UpdateDeckConfigsMode,
+    UpdateDeckConfigsRequest,
 } from "@generated/anki/deck_config_pb";
 import { get } from "svelte/store";
 import { expect, test } from "vitest";
@@ -384,4 +385,31 @@ test("scheduler choices are saved per preset without updating older presets", ()
         newCardGatherField: "",
         rwkvReviewNewCardsIgnoreMinimumReviews: false,
     });
+});
+
+test("saving a preset preserves deck minimums without applying them to children", () => {
+    for (const enabled of [undefined, false, true]) {
+        const input = new DeckConfigsForUpdate({
+            ...exampleData,
+            currentDeck: {
+                ...exampleData.currentDeck,
+                limits: enabled === undefined ? undefined : { rwkvRespectSubdeckMinimums: enabled },
+            },
+        });
+        const state = new DeckOptionsState(123n, input);
+
+        state.currentConfig.update((config) => {
+            config.rwkvReviewInstantOrderEnabled = true;
+            config.rwkvReviewMinimumReviewsPerDay = 20;
+            return config;
+        });
+        state.setCurrentIndex(1);
+
+        const request = new UpdateDeckConfigsRequest(state.dataForSaving(UpdateDeckConfigsMode.NORMAL));
+        const saved = UpdateDeckConfigsRequest.fromBinary(request.toBinary());
+        expect(saved.limits?.rwkvRespectSubdeckMinimums).toBe(enabled);
+        expect(saved.limits?.rwkvApplyRespectSubdeckMinimumsToChildren).toBe(false);
+        expect(saved.configs.find((c) => c.name === "another one")?.config?.rwkvReviewMinimumReviewsPerDay).toBe(20);
+        expect(saved.configs.find((c) => c.name === "Default")?.config?.rwkvReviewMinimumReviewsPerDay).toBe(0);
+    }
 });

@@ -65,3 +65,18 @@ test("FSRS parameter unlock timing survives mounting and unmounting", async ({ p
     await clickThreeTimes(750);
     await expect(input).toBeDisabled();
 });
+
+test("a narrow deck options page explains the effect of studying suspended cards", async ({ page }) => {
+    await page.setViewportSize({ width: 320, height: 640 });
+    await page.goto("/deck-options/1");
+
+    const include = page.getByRole("checkbox", { name: "Include manually suspended cards" });
+    const notice = page.getByText("Answering a manually suspended card unsuspends it.", { exact: true });
+    await expect(include).not.toBeChecked();
+    await expect(notice).toBeHidden();
+
+    await include.check();
+    await expect(notice).toBeVisible();
+    await include.uncheck();
+    await expect(notice).toBeHidden();
+});
