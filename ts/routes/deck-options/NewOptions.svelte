@@ -212,7 +212,7 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
         {#if $config.includeSuspendedCardsInLearnablePool}
             <Item>
                 <Warning
-                    warning={settings.includeSuspended.help}
+                    warning={tr.deckConfigIncludeSuspendedCardsNotice()}
                     className="alert-info"
                 />
             </Item>

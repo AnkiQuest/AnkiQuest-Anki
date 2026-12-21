@@ -252,6 +252,7 @@ deck-config-include-suspended-cards = Include manually suspended cards
 deck-config-include-suspended-cards-tooltip =
     Manually suspended cards can be offered for study. Answering one returns it
     to its scheduled queue (unsuspends it). Cards with the leech tag stay suspended.
+deck-config-include-suspended-cards-notice = Answering a manually suspended card unsuspends it.
 deck-config-suspended-card-order = Suspended card order
 deck-config-suspended-card-order-tooltip =
     Choose how eligible suspended cards are gathered relative to new cards.
