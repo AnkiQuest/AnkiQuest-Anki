@@ -159,7 +159,9 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
                     <Col --col-size={7} breakpoint="md">
                         <SettingTitle
                             on:click={() =>
-                                openHelpModal(Object.keys(settings).indexOf("newGatherField"))}
+                                openHelpModal(
+                                    Object.keys(settings).indexOf("newGatherField"),
+                                )}
                         >
                             {settings.newGatherField.title}
                         </SettingTitle>

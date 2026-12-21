@@ -200,7 +200,9 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
             >
                 <SettingTitle
                     on:click={() =>
-                        openHelpModal(Object.keys(settings).indexOf("includeSuspended"))}
+                        openHelpModal(
+                            Object.keys(settings).indexOf("includeSuspended"),
+                        )}
                 >
                     {settings.includeSuspended.title}
                 </SettingTitle>
@@ -222,7 +224,9 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
                 >
                     <SettingTitle
                         on:click={() =>
-                            openHelpModal(Object.keys(settings).indexOf("suspendedOrder"))}
+                            openHelpModal(
+                                Object.keys(settings).indexOf("suspendedOrder"),
+                            )}
                     >
                         {settings.suspendedOrder.title}
                     </SettingTitle>
