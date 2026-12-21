@@ -472,6 +472,47 @@ mod tests {
     use crate::revlog::RevlogEntry;
 
     #[test]
+    fn campaign_refuses_stale_collection_id() -> Result<()> {
+        let mut source = Collection::new();
+        let nt = source.basic_notetype();
+        let note = NoteAdder::new(&nt)
+            .fields(&["front", "back"])
+            .add(&mut source);
+        let card = source.storage.all_cards_of_note(note.id)?.remove(0);
+        let dir = tempfile::tempdir()?;
+        let current = "3a3b97bd-5dc9-4da9-bea1-1531d0f29000";
+        let old = "3a3b97bd-5dc9-4da9-bea1-1531d0f29001";
+        let request = |path: &Path, id: &str| ExportCampaignPackageRequest {
+            out_path: path.to_str().unwrap().into(),
+            collection_id: id.into(),
+            home_deck_ids: vec![card.original_or_current_deck_id().0],
+            selections: vec![CampaignNotetypeSelection {
+                notetype_id: nt.id.0,
+                ..Default::default()
+            }],
+        };
+
+        // Sync changed the collection's ID after the caller captured the old
+        // one. A matching request still produces a normal package.
+        source.set_config("donationCampaignCollectionId", &current)?;
+        let matching = dir.path().join("matching.colpkg");
+        source.write_campaign_package(request(&matching, current))?;
+        assert!(matching.is_file());
+
+        let stale = dir.path().join("stale.colpkg");
+        assert!(
+            source.write_campaign_package(request(&stale, old)).is_err(),
+            "a stale collection ID must not label a fresh export"
+        );
+        assert!(!stale.exists());
+        assert_eq!(
+            source.get_config_optional::<String, _>("donationCampaignCollectionId"),
+            Some(current.into())
+        );
+        Ok(())
+    }
+
+    #[test]
     fn campaign_writes_only_selected_content_and_preserves_review_history() -> Result<()> {
         let mut source = Collection::new();
         let mut nt = source.basic_notetype();
