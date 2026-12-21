@@ -1,6 +1,13 @@
 // Copyright: Anki Software, LLC and contributors
 // License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
 
+import {
+    DeckConfig_Config_SuspendedCardOrder,
+    DeckConfigsForUpdate,
+    UpdateDeckConfigsMode,
+    UpdateDeckConfigsRequest,
+} from "@generated/anki/deck_config_pb";
+
 import { expect, test } from "./fixtures";
 
 test("FSRS parameter unlock timing survives mounting and unmounting", async ({ page }) => {
@@ -79,4 +86,45 @@ test("a narrow deck options page explains the effect of studying suspended cards
     await expect(notice).toBeVisible();
     await include.uncheck();
     await expect(notice).toBeHidden();
+});
+
+test("saving a preset from an older deck preserves the suspended card order on reload", async ({ page }) => {
+    await page.setViewportSize({ width: 320, height: 640 });
+    const save = "**/_anki/updateDeckConfigs";
+    let saved: UpdateDeckConfigsRequest | undefined;
+    // Keep the shared test collection unchanged. Replay only the preset sent by the page.
+    await page.route(save, (route) => route.fulfill({ body: "" }));
+    await page.route("**/_anki/getDeckConfigsForUpdate", async (route) => {
+        const response = await route.fetch();
+        const data = DeckConfigsForUpdate.fromBinary(await response.body());
+        const deck = data.currentDeck!;
+        deck.limits = undefined;
+        if (saved) {
+            const preset = data.allConfig.find((entry) => entry.config?.id === deck.configId)!;
+            preset.config = saved.configs.find((config) => config.id === deck.configId);
+        }
+        await route.fulfill({ response, body: Buffer.from(data.toBinary()) });
+    });
+    await page.goto("/deck-options/1");
+
+    const include = page.getByRole("checkbox", { name: "Include manually suspended cards" });
+    await expect(include).not.toBeChecked();
+    await include.check();
+    await page.getByRole("combobox").filter({ hasText: "Mix with new cards" }).click();
+    await page.getByText("Suspended cards first", { exact: true }).click();
+
+    const response = page.waitForResponse(save);
+    await page.getByText("Save", { exact: true }).click();
+    saved = UpdateDeckConfigsRequest.fromBinary((await response).request().postDataBuffer()!);
+    expect(saved.mode).toBe(UpdateDeckConfigsMode.NORMAL);
+    expect(saved.limits?.rwkvRespectSubdeckMinimums).toBeUndefined();
+    expect(saved.limits?.rwkvApplyRespectSubdeckMinimumsToChildren).toBe(false);
+    expect(saved.configs.find((config) => config.id === 1n)?.config).toMatchObject({
+        includeSuspendedCardsInLearnablePool: true,
+        suspendedCardOrder: DeckConfig_Config_SuspendedCardOrder.SUSPENDED_BEFORE_NEW,
+    });
+
+    await page.reload();
+    await expect(include).toBeChecked();
+    await expect(page.getByRole("combobox").filter({ hasText: "Suspended cards first" })).toBeVisible();
 });
