@@ -258,6 +258,17 @@ impl Collection {
         &mut self,
         request: ExportCampaignPackageRequest,
     ) -> Result<()> {
+        // Standalone exports can precede registration. Once the collection has
+        // an ID, sync may have replaced the one the caller saw.
+        const ID_KEY: &str = "donationCampaignCollectionId";
+        if self
+            .storage
+            .get_config_value::<String>(ID_KEY)?
+            .is_some_and(|id| id != request.collection_id)
+        {
+            crate::invalid_input!("the campaign collection ID changed before export");
+        }
+
         // Keep the uncompressed snapshot next to the package so the desktop
         // can remove both on profile open after an interrupted export.
         let parent = Path::new(&request.out_path)
@@ -307,7 +318,7 @@ impl Collection {
         })?;
         snapshot.set_creation_stamp(self.storage.creation_stamp()?)?;
         snapshot.set_creation_utc_offset(self.get_creation_utc_offset())?;
-        snapshot.set_config("donationCampaignCollectionId", &request.collection_id)?;
+        snapshot.set_config(ID_KEY, &request.collection_id)?;
         snapshot.export_colpkg(request.out_path, false, false)
     }
 
