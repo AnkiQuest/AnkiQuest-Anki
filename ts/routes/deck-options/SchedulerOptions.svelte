@@ -7,6 +7,8 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
 
     import type { Choice } from "#lib/components/EnumSelector.svelte";
     import Item from "#lib/components/Item.svelte";
+    import SettingTitle from "#lib/components/SettingTitle.svelte";
+    import SwitchRow from "#lib/components/SwitchRow.svelte";
 
     import type { DeckOptionsState } from "./lib";
     import {
@@ -18,12 +20,14 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
         withScheduler,
     } from "./scheduler-choice";
     import SchedulerSelect from "./SchedulerSelect.svelte";
+    import SpinBoxRow from "./SpinBoxRow.svelte";
 
     export let state: DeckOptionsState;
     export let onSelect: () => void;
     export let openHelp: (key: string) => void;
 
     const config = state.currentConfig;
+    const defaults = state.defaults;
     const dueDateChoices: Choice<DueDateScheduler>[] = [
         { value: "fsrs-6", label: "FSRS-6" },
         { value: "fsrs-7", label: "FSRS-7" },
@@ -69,6 +73,28 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
                 onHelp={() => openHelp("dueDates")}
             />
         </Item>
+        <Item>
+            <SpinBoxRow
+                bind:value={$config.rwkvReviewMinimumReviewsPerDay}
+                defaultValue={defaults.rwkvReviewMinimumReviewsPerDay}
+            >
+                <SettingTitle on:click={() => openHelp("minimumReviews")}>
+                    {tr.deckConfigRwkvReviewMinimumReviewsPerDay()}
+                </SettingTitle>
+            </SpinBoxRow>
+        </Item>
+        {#if $config.rwkvReviewMinimumReviewsPerDay > 0}
+            <Item>
+                <SwitchRow
+                    bind:value={$config.rwkvReviewNewCardsIgnoreMinimumReviews}
+                    defaultValue={defaults.rwkvReviewNewCardsIgnoreMinimumReviews}
+                >
+                    <SettingTitle on:click={() => openHelp("newBeforeMinimumReviews")}>
+                        {tr.deckConfigRwkvNewCardsBeforeMinimumReviews()}
+                    </SettingTitle>
+                </SwitchRow>
+            </Item>
+        {/if}
     {/if}
 </div>
 

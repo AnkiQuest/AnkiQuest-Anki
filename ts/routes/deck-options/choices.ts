@@ -10,6 +10,7 @@ import {
     DeckConfig_Config_QuestionAction,
     DeckConfig_Config_ReviewCardOrder,
     DeckConfig_Config_ReviewMix,
+    DeckConfig_Config_SuspendedCardOrder,
 } from "@generated/anki/deck_config_pb";
 import * as tr from "@generated/ftl";
 
@@ -40,6 +41,36 @@ export function newGatherPriorityChoices(): Choice<DeckConfig_Config_NewCardGath
         {
             label: tr.deckConfigNewGatherPriorityRandomCards(),
             value: DeckConfig_Config_NewCardGatherPriority.RANDOM_CARDS,
+        },
+        {
+            label: tr.deckConfigNewGatherPriorityNoteFieldAscending(),
+            value: DeckConfig_Config_NewCardGatherPriority.NOTE_FIELD_ASCENDING,
+        },
+        {
+            label: tr.deckConfigNewGatherPriorityNoteFieldDescending(),
+            value: DeckConfig_Config_NewCardGatherPriority.NOTE_FIELD_DESCENDING,
+        },
+    ];
+}
+
+export function usesGatherField(order: DeckConfig_Config_NewCardGatherPriority): boolean {
+    return order === DeckConfig_Config_NewCardGatherPriority.NOTE_FIELD_ASCENDING
+        || order === DeckConfig_Config_NewCardGatherPriority.NOTE_FIELD_DESCENDING;
+}
+
+export function suspendedCardOrderChoices(): Choice<DeckConfig_Config_SuspendedCardOrder>[] {
+    return [
+        {
+            label: tr.deckConfigSuspendedCardOrderMixed(),
+            value: DeckConfig_Config_SuspendedCardOrder.MIXED,
+        },
+        {
+            label: tr.deckConfigSuspendedCardOrderBeforeNew(),
+            value: DeckConfig_Config_SuspendedCardOrder.SUSPENDED_BEFORE_NEW,
+        },
+        {
+            label: tr.deckConfigSuspendedCardOrderAfterNew(),
+            value: DeckConfig_Config_SuspendedCardOrder.NEW_BEFORE_SUSPENDED,
         },
     ];
 }

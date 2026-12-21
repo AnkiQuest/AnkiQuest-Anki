@@ -8,12 +8,15 @@
 import { protoBase64 } from "@bufbuild/protobuf";
 import {
     DeckConfig_Config_LeechAction,
+    DeckConfig_Config_NewCardGatherPriority,
+    DeckConfig_Config_SuspendedCardOrder,
     DeckConfigsForUpdate,
     UpdateDeckConfigsMode,
 } from "@generated/anki/deck_config_pb";
 import { get } from "svelte/store";
 import { expect, test } from "vitest";
 
+import { newGatherPriorityChoices, suspendedCardOrderChoices, usesGatherField } from "./choices";
 import { DeckOptionsState } from "./lib";
 
 const exampleData = {
@@ -325,4 +328,60 @@ test("aux data", () => {
             },
         },
     ]);
+});
+
+test("field orders and suspended card orders are available as preset choices", () => {
+    const gather = newGatherPriorityChoices().map((choice) => choice.value);
+    expect(gather).toContain(DeckConfig_Config_NewCardGatherPriority.NOTE_FIELD_ASCENDING);
+    expect(gather).toContain(DeckConfig_Config_NewCardGatherPriority.NOTE_FIELD_DESCENDING);
+    for (const order of gather) {
+        expect(usesGatherField(order)).toBe(
+            order === DeckConfig_Config_NewCardGatherPriority.NOTE_FIELD_ASCENDING
+                || order === DeckConfig_Config_NewCardGatherPriority.NOTE_FIELD_DESCENDING,
+        );
+    }
+    expect(suspendedCardOrderChoices().map((choice) => choice.value)).toEqual([
+        DeckConfig_Config_SuspendedCardOrder.MIXED,
+        DeckConfig_Config_SuspendedCardOrder.SUSPENDED_BEFORE_NEW,
+        DeckConfig_Config_SuspendedCardOrder.NEW_BEFORE_SUSPENDED,
+    ]);
+});
+
+test("scheduler choices are saved per preset without updating older presets", () => {
+    const state = startingState();
+    const original = get(state.currentConfig);
+    expect(original.includeSuspendedCardsInLearnablePool).toBe(false);
+    expect(original.newCardGatherField).toBe("");
+    expect(original.rwkvReviewNewCardsIgnoreMinimumReviews).toBe(false);
+
+    state.currentConfig.update((config) => {
+        config.includeSuspendedCardsInLearnablePool = true;
+        config.suspendedCardOrder = DeckConfig_Config_SuspendedCardOrder.SUSPENDED_BEFORE_NEW;
+        config.newCardGatherPriority = DeckConfig_Config_NewCardGatherPriority.NOTE_FIELD_DESCENDING;
+        config.newCardGatherField = "Frequency";
+        config.rwkvReviewInstantOrderEnabled = true;
+        config.rwkvReviewMinimumReviewsPerDay = 20;
+        config.rwkvReviewNewCardsIgnoreMinimumReviews = true;
+        return config;
+    });
+
+    state.setCurrentIndex(1);
+    expect(get(state.currentConfig).includeSuspendedCardsInLearnablePool).toBe(false);
+    const out = state.dataForSaving(UpdateDeckConfigsMode.NORMAL);
+    const edited = out.configs.find((config) => config.name === "another one")?.config;
+    expect(edited).toMatchObject({
+        includeSuspendedCardsInLearnablePool: true,
+        suspendedCardOrder: DeckConfig_Config_SuspendedCardOrder.SUSPENDED_BEFORE_NEW,
+        newCardGatherPriority: DeckConfig_Config_NewCardGatherPriority.NOTE_FIELD_DESCENDING,
+        newCardGatherField: "Frequency",
+        rwkvReviewInstantOrderEnabled: true,
+        rwkvReviewMinimumReviewsPerDay: 20,
+        rwkvReviewNewCardsIgnoreMinimumReviews: true,
+    });
+    const unchanged = out.configs.find((config) => config.name === "Default")?.config;
+    expect(unchanged).toMatchObject({
+        includeSuspendedCardsInLearnablePool: false,
+        newCardGatherField: "",
+        rwkvReviewNewCardsIgnoreMinimumReviews: false,
+    });
 });

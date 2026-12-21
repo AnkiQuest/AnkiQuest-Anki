@@ -12,10 +12,14 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
     import type Carousel from "bootstrap/js/dist/carousel";
     import type Modal from "bootstrap/js/dist/modal";
 
+    import Col from "#lib/components/Col.svelte";
+    import ConfigInput from "#lib/components/ConfigInput.svelte";
     import DynamicallySlottable from "#lib/components/DynamicallySlottable.svelte";
     import EnumSelectorRow from "#lib/components/EnumSelectorRow.svelte";
     import HelpModal from "#lib/components/HelpModal.svelte";
     import Item from "#lib/components/Item.svelte";
+    import RevertButton from "#lib/components/RevertButton.svelte";
+    import Row from "#lib/components/Row.svelte";
     import SettingTitle from "#lib/components/SettingTitle.svelte";
     import TitledContainer from "#lib/components/TitledContainer.svelte";
     import type { HelpItem } from "#lib/components/types.js";
@@ -25,6 +29,7 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
         newSortOrderChoices,
         reviewMixChoices,
         reviewOrderChoices,
+        usesGatherField,
     } from "./choices";
     import type { DeckOptionsState } from "./lib";
 
@@ -87,6 +92,10 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
             title: tr.deckConfigNewGatherPriority(),
             help: tr.deckConfigNewGatherPriorityTooltip3() + currentDeck,
         },
+        newGatherField: {
+            title: tr.deckConfigNewGatherField(),
+            help: tr.deckConfigNewGatherFieldTooltip(),
+        },
         newCardSortOrder: {
             title: tr.deckConfigNewCardSortOrder(),
             help: tr.deckConfigNewCardSortOrderTooltip2() + currentDeck,
@@ -143,6 +152,37 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
                 </SettingTitle>
             </EnumSelectorRow>
         </Item>
+
+        {#if usesGatherField($config.newCardGatherPriority)}
+            <Item>
+                <Row --cols={13}>
+                    <Col --col-size={7} breakpoint="md">
+                        <SettingTitle
+                            on:click={() =>
+                                openHelpModal(Object.keys(settings).indexOf("newGatherField"))}
+                        >
+                            {settings.newGatherField.title}
+                        </SettingTitle>
+                    </Col>
+                    <Col --col-size={6} breakpoint="md">
+                        <ConfigInput>
+                            <input
+                                type="text"
+                                class="w-100"
+                                aria-label={settings.newGatherField.title}
+                                placeholder={tr.deckConfigNewGatherFieldPlaceholder()}
+                                bind:value={$config.newCardGatherField}
+                            />
+                            <RevertButton
+                                slot="revert"
+                                bind:value={$config.newCardGatherField}
+                                defaultValue={defaults.newCardGatherField}
+                            />
+                        </ConfigInput>
+                    </Col>
+                </Row>
+            </Item>
+        {/if}
 
         <Item>
             <EnumSelectorRow
