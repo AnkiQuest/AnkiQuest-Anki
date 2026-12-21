@@ -108,6 +108,11 @@ pub(crate) struct RwkvReviewRetrievabilityCacheRow {
     pub fold_index: i32,
 }
 
+pub(crate) struct ReviewRecall {
+    pub fsrs: Option<f32>,
+    pub rwkv: Option<f32>,
+}
+
 pub(crate) struct StudiedToday {
     pub cards: u32,
     pub seconds: f64,
@@ -767,6 +772,42 @@ impl SqliteStorage {
             .prepare_cached("delete from revlog where id = ?")?
             .execute([id])?;
         Ok(())
+    }
+
+    /// Predictions captured at answer time only. Calibration runs can add
+    /// several other predictions for the same ID after the answer is known.
+    pub(crate) fn review_recall(&self, cid: CardId) -> Result<HashMap<RevlogId, ReviewRecall>> {
+        let fsrs =
+            Self::qualified_retrievability_cache_table(FSRS_REVIEW_RETRIEVABILITY_CACHE_TABLE);
+        let rwkv =
+            Self::qualified_retrievability_cache_table(RWKV_REVIEW_RETRIEVABILITY_CACHE_TABLE);
+        self.db
+            .prepare_cached(&format!(
+                "SELECT r.id, f.prediction, w.prediction
+                 FROM main.revlog r
+                 LEFT JOIN {fsrs} f
+                   ON f.revlog_id = r.id AND f.source = 'fsrs_review'
+                  AND f.sample_role = 'post_optimization' AND f.fold_index = -1
+                  AND f.prediction BETWEEN 0 AND 1
+                 LEFT JOIN {rwkv} w
+                   ON w.revlog_id = r.id AND w.source = 'rwkv_review'
+                  AND w.sample_role = 'post_optimization' AND w.fold_index = -1
+                  AND w.prediction BETWEEN 0 AND 1
+                 WHERE r.cid = ?1 AND r.ease BETWEEN 1 AND 4
+                   AND r.type IN (0, 1, 2, 3) AND NOT (r.type = 3 AND r.factor = 0)
+                   AND (f.prediction IS NOT NULL OR w.prediction IS NOT NULL)"
+            ))?
+            .query_map([cid], |row| {
+                Ok((
+                    row.get(0)?,
+                    ReviewRecall {
+                        fsrs: row.get(1)?,
+                        rwkv: row.get(2)?,
+                    },
+                ))
+            })?
+            .collect::<std::result::Result<_, _>>()
+            .map_err(Into::into)
     }
 
     pub(crate) fn get_revlog_entries_for_card(&self, cid: CardId) -> Result<Vec<RevlogEntry>> {

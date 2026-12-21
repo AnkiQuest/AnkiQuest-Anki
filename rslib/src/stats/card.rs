@@ -112,9 +112,39 @@ impl Collection {
 
     pub fn get_review_logs(&mut self, cid: CardId) -> Result<anki_proto::stats::ReviewLogs> {
         let revlogs = self.storage.get_revlog_entries_for_card(cid)?;
-        Ok(anki_proto::stats::ReviewLogs {
-            entries: revlogs.iter().rev().map(stats_revlog_entry).collect(),
-        })
+        let mut entries = self.stats_revlog_rows(cid, &revlogs);
+        entries.reverse();
+        Ok(anki_proto::stats::ReviewLogs { entries })
+    }
+
+    fn stats_revlog_rows(
+        &self,
+        cid: CardId,
+        revlog: &[RevlogEntry],
+    ) -> Vec<anki_proto::stats::card_stats_response::StatsRevlogEntry> {
+        // Missing optional data must not prevent a player from seeing their log.
+        let recall = self.storage.review_recall(cid).unwrap_or_else(|err| {
+            tracing::warn!(?err, "failed to read review recall estimates");
+            Default::default()
+        });
+        revlog
+            .iter()
+            .map(|entry| {
+                let prediction = recall.get(&entry.id);
+                anki_proto::stats::card_stats_response::StatsRevlogEntry {
+                    time: entry.id.as_secs().0,
+                    review_kind: entry.review_kind.into(),
+                    button_chosen: entry.button_chosen as u32,
+                    interval: entry.interval_secs(),
+                    ease: entry.ease_factor,
+                    taken_secs: entry.taken_millis as f32 / 1000.,
+                    memory_state: None,
+                    last_interval: entry.last_interval_secs(),
+                    fsrs_recall: prediction.and_then(|p| p.fsrs),
+                    rwkv_recall: prediction.and_then(|p| p.rwkv),
+                }
+            })
+            .collect()
     }
 
     fn due_date(&mut self, card: &Card) -> Result<Option<i64>> {
@@ -163,7 +193,7 @@ impl Collection {
         let next_day_at = self.timing_today()?.next_day_at;
         let ignore_before = fsrs_preset.ignore_revlogs_before_ms()?;
 
-        let mut result = Vec::new();
+        let mut result = self.stats_revlog_rows(card.id, &revlog);
         if let Some(item) = fsrs_item_for_memory_state(
             &fsrs,
             params,
@@ -174,8 +204,7 @@ impl Collection {
         )? {
             let memory_states = fsrs.historical_memory_states(item.item, item.starting_state)?;
             let mut revlog_index = 0;
-            for entry in revlog {
-                let mut stats_entry = stats_revlog_entry(&entry);
+            for (entry, stats_entry) in revlog.iter().zip(&mut result) {
                 let memory_state: Option<FsrsMemoryState> = if revlog_index >= memory_states.len() {
                     // The removed revlog is in the end of the revlog, so we use the last memory
                     // state
@@ -202,20 +231,14 @@ impl Collection {
                     )?)
                 };
                 stats_entry.memory_state = memory_state.map(|s| s.into());
-                result.push(stats_entry);
             }
-            Ok(with_current_memory_state_on_latest_review(
-                card.memory_state,
-                card.last_review_time,
-                result.into_iter().rev().collect(),
-            ))
-        } else {
-            Ok(with_current_memory_state_on_latest_review(
-                card.memory_state,
-                card.last_review_time,
-                revlog.iter().rev().map(stats_revlog_entry).collect(),
-            ))
         }
+        result.reverse();
+        Ok(with_current_memory_state_on_latest_review(
+            card.memory_state,
+            card.last_review_time,
+            result,
+        ))
     }
 }
 
@@ -245,21 +268,6 @@ fn average_and_total_secs_strings(revlog: &[RevlogEntry]) -> (f32, f32) {
         (0.0, 0.0)
     } else {
         (total_secs / normal_answer_count as f32, total_secs)
-    }
-}
-
-fn stats_revlog_entry(
-    entry: &RevlogEntry,
-) -> anki_proto::stats::card_stats_response::StatsRevlogEntry {
-    anki_proto::stats::card_stats_response::StatsRevlogEntry {
-        time: entry.id.as_secs().0,
-        review_kind: entry.review_kind.into(),
-        button_chosen: entry.button_chosen as u32,
-        interval: entry.interval_secs(),
-        ease: entry.ease_factor,
-        taken_secs: entry.taken_millis as f32 / 1000.,
-        memory_state: None,
-        last_interval: entry.last_interval_secs(),
     }
 }
 
@@ -405,6 +413,71 @@ mod test {
             col.storage.get_card(cid)?.unwrap().last_review_time,
             Some(reviewed)
         );
+        Ok(())
+    }
+
+    #[test]
+    fn recall_belongs_to_the_answer() -> Result<()> {
+        use crate::storage::FsrsReviewRetrievabilityCacheRow;
+        use crate::storage::FsrsReviewRetrievabilitySampleRole;
+
+        let (mut col, cid) = test_collection()?;
+        // Card Info displays seconds, but two distinct reviews can share that second.
+        let first = RevlogId(1_700_000_000_101);
+        let last = RevlogId(first.0 + 1);
+        for id in [first, last] {
+            col.storage.add_revlog_entry(
+                &RevlogEntry {
+                    id,
+                    cid,
+                    button_chosen: 3,
+                    interval: 1,
+                    review_kind: RevlogReviewKind::Review,
+                    ..Default::default()
+                },
+                false,
+            )?;
+        }
+        let cached = FsrsReviewRetrievabilityCacheRow {
+            revlog_id: first,
+            prediction: 0.0,
+            sample_role: FsrsReviewRetrievabilitySampleRole::PostOptimization,
+            fold_index: -1,
+        };
+        col.storage
+            .set_fsrs_review_retrievability_predictions(&[cached], "fsrs_review")?;
+        col.storage
+            .set_rwkv_review_retrievability_prediction(last, 0.75, "rwkv_review")?;
+
+        // A later fit must not be presented as a prediction made during study.
+        col.storage
+            .set_rwkv_review_retrievability_prediction(first, 0.5, "replay")?;
+        col.storage.set_fsrs_review_retrievability_predictions(
+            &[FsrsReviewRetrievabilityCacheRow {
+                revlog_id: last,
+                prediction: 0.5,
+                sample_role: FsrsReviewRetrievabilitySampleRole::FinalFit,
+                ..cached
+            }],
+            "fsrs_review",
+        )?;
+
+        let rows = col.card_stats(cid)?.revlog;
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0].time, rows[1].time);
+        assert_eq!(rows[0].rwkv_recall, Some(0.75));
+        assert_eq!(rows[0].fsrs_recall, None);
+        assert_eq!(rows[1].rwkv_recall, None);
+        assert_eq!(rows[1].fsrs_recall, Some(0.0));
+        assert_eq!(col.get_review_logs(cid)?.entries[0].rwkv_recall, Some(0.75));
+
+        col.storage.clear_review_retrievability_cache()?;
+        let rows = col.card_stats(cid)?.revlog;
+        assert_eq!(rows.len(), 2);
+        for row in rows {
+            assert_eq!(row.fsrs_recall, None);
+            assert_eq!(row.rwkv_recall, None);
+        }
         Ok(())
     }
 

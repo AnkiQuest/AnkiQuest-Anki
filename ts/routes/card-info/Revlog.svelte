@@ -8,6 +8,7 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
     import * as tr2 from "@generated/ftl";
     import { timeSpan, Timestamp } from "@tslib/time";
     import { filterRevlogEntryByReviewKind } from "./forgetting-curve";
+    import { recallColumns } from "./lib";
 
     export let revlog: RevlogEntry[];
     export const fsrsEnabled: boolean = false;
@@ -82,6 +83,7 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
         };
     }
 
+    $: recall = recallColumns(revlog);
     $: revlogRows = revlog.map((entry, index) => {
         let prevValidEntry: RevlogEntry | undefined;
         let i = index + 1;
@@ -174,6 +176,16 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
                 {/each}
             </div>
         </div>
+        {#each recall as column}
+            <div class="column">
+                <div class="column-head">{column.label}</div>
+                <div class="column-content right">
+                    {#each column.values as value}
+                        <div>{value}</div>
+                    {/each}
+                </div>
+            </div>
+        {/each}
         <!-- {#if fsrsEnabled}
             <div class="column">
                 <div class="column-head">{tr2.cardStatsFsrsStability()}</div>
@@ -191,6 +203,7 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
     .revlog-table {
         width: 100%;
         max-width: 50em;
+        overflow-x: auto;
         display: flex;
         flex-direction: row;
         justify-content: space-between;
