@@ -33,7 +33,7 @@ rev = "2c7c081b148f8c1053df33768bc99f05311cb9a0"
 
 [workspace.dependencies.fsrs]
 git = "https://github.com/open-spaced-repetition/fsrs-rs.git"
-rev = "dfb357e561f092bd8223a79a005759626ebc00e8"
+rev = "e87d94777b730b0ea5b1100ddedbc57012d66564"
 
 [workspace.dependencies]
 # local
