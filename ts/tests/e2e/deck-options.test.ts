@@ -91,7 +91,7 @@ test("a narrow deck options page explains the effect of studying suspended cards
 test("saving a preset from an older deck preserves the suspended card order on reload", async ({ page }) => {
     await page.setViewportSize({ width: 320, height: 640 });
     const save = "**/_anki/updateDeckConfigs";
-    let saved: UpdateDeckConfigsRequest | undefined;
+    const captured: { request?: UpdateDeckConfigsRequest } = {};
     // Keep the shared test collection unchanged. Replay only the preset sent by the page.
     await page.route(save, (route) => route.fulfill({ body: "" }));
     await page.route("**/_anki/getDeckConfigsForUpdate", async (route) => {
@@ -99,6 +99,7 @@ test("saving a preset from an older deck preserves the suspended card order on r
         const data = DeckConfigsForUpdate.fromBinary(await response.body());
         const deck = data.currentDeck!;
         deck.limits = undefined;
+        const saved = captured.request;
         if (saved) {
             const preset = data.allConfig.find((entry) => entry.config?.id === deck.configId)!;
             preset.config = saved.configs.find((config) => config.id === deck.configId);
@@ -115,7 +116,8 @@ test("saving a preset from an older deck preserves the suspended card order on r
 
     const response = page.waitForResponse(save);
     await page.getByText("Save", { exact: true }).click();
-    saved = UpdateDeckConfigsRequest.fromBinary((await response).request().postDataBuffer()!);
+    const saved = UpdateDeckConfigsRequest.fromBinary((await response).request().postDataBuffer()!);
+    captured.request = saved;
     expect(saved.mode).toBe(UpdateDeckConfigsMode.NORMAL);
     expect(saved.limits?.rwkvRespectSubdeckMinimums).toBeUndefined();
     expect(saved.limits?.rwkvApplyRespectSubdeckMinimumsToChildren).toBe(false);
