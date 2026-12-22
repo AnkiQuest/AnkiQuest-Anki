@@ -2769,7 +2769,8 @@ mod test {
         // Undo pins the answered card. Two others let us check the order behind it.
         let cards: Vec<_> = (0..3).map(|_| CardAdder::new().add(col)[0].id).collect();
         col.set_due_date(&cards, "0", None)?;
-        // Give undo a distinct timestamp even when setup and answer take one millisecond.
+        // Give undo a distinct timestamp even when setup and answer take one
+        // millisecond.
         col.storage.db.execute_batch("update col set mod = 0")?;
         assert_eq!(answer_next(col)?, cards[0]);
 
