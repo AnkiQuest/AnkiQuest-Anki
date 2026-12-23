@@ -584,7 +584,7 @@
         "path": "node_modules/@asamuzakjp/css-color/node_modules/lru-cache",
         "licenseFile": "node_modules/@asamuzakjp/css-color/node_modules/lru-cache/LICENSE"
     },
-    "lru-cache@11.5.4": {
+    "lru-cache@11.6.0": {
         "licenses": "BlueOak-1.0.0",
         "repository": "https://github.com/isaacs/node-lru-cache",
         "publisher": "Isaac Z. Schlueter",
@@ -592,7 +592,7 @@
         "path": "node_modules/lru-cache",
         "licenseFile": "node_modules/lru-cache/LICENSE.md"
     },
-    "marked@18.4.1": {
+    "marked@18.4.2": {
         "licenses": "MIT",
         "repository": "https://github.com/markedjs/marked",
         "publisher": "Christopher Jeffrey",
