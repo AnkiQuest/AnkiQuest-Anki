@@ -1,10 +1,11 @@
 version: 2
 
 updates:
+  # ANKIQUEST: weekly, not quarterly, so that fsrs follows fsrs-rs's main.
   - package-ecosystem: "cargo"
     directory: "/"
     schedule:
-      interval: "quarterly"
+      interval: "weekly"
     open-pull-requests-limit: 2
     cooldown:
       default-days: 7
