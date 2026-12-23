@@ -258,6 +258,17 @@ impl Collection {
         &mut self,
         request: ExportCampaignPackageRequest,
     ) -> Result<()> {
+        // Standalone exports can precede registration. Once the collection has
+        // an ID, sync may have replaced the one the caller saw.
+        const ID_KEY: &str = "donationCampaignCollectionId";
+        if self
+            .storage
+            .get_config_value::<String>(ID_KEY)?
+            .is_some_and(|id| id != request.collection_id)
+        {
+            crate::invalid_input!("the campaign collection ID changed before export");
+        }
+
         // Keep the uncompressed snapshot next to the package so the desktop
         // can remove both on profile open after an interrupted export.
         let parent = Path::new(&request.out_path)
@@ -307,7 +318,7 @@ impl Collection {
         })?;
         snapshot.set_creation_stamp(self.storage.creation_stamp()?)?;
         snapshot.set_creation_utc_offset(self.get_creation_utc_offset())?;
-        snapshot.set_config("donationCampaignCollectionId", &request.collection_id)?;
+        snapshot.set_config(ID_KEY, &request.collection_id)?;
         snapshot.export_colpkg(request.out_path, false, false)
     }
 
@@ -470,6 +481,47 @@ mod tests {
     use super::*;
     use crate::collection::CollectionBuilder;
     use crate::revlog::RevlogEntry;
+
+    #[test]
+    fn campaign_refuses_stale_collection_id() -> Result<()> {
+        let mut source = Collection::new();
+        let nt = source.basic_notetype();
+        let note = NoteAdder::new(&nt)
+            .fields(&["front", "back"])
+            .add(&mut source);
+        let card = source.storage.all_cards_of_note(note.id)?.remove(0);
+        let dir = tempfile::tempdir()?;
+        let current = "3a3b97bd-5dc9-4da9-bea1-1531d0f29000";
+        let old = "3a3b97bd-5dc9-4da9-bea1-1531d0f29001";
+        let request = |path: &Path, id: &str| ExportCampaignPackageRequest {
+            out_path: path.to_str().unwrap().into(),
+            collection_id: id.into(),
+            home_deck_ids: vec![card.original_or_current_deck_id().0],
+            selections: vec![CampaignNotetypeSelection {
+                notetype_id: nt.id.0,
+                ..Default::default()
+            }],
+        };
+
+        // Sync changed the collection's ID after the caller captured the old
+        // one. A matching request still produces a normal package.
+        source.set_config("donationCampaignCollectionId", &current)?;
+        let matching = dir.path().join("matching.colpkg");
+        source.write_campaign_package(request(&matching, current))?;
+        assert!(matching.is_file());
+
+        let stale = dir.path().join("stale.colpkg");
+        assert!(
+            source.write_campaign_package(request(&stale, old)).is_err(),
+            "a stale collection ID must not label a fresh export"
+        );
+        assert!(!stale.exists());
+        assert_eq!(
+            source.get_config_optional::<String, _>("donationCampaignCollectionId"),
+            Some(current.into())
+        );
+        Ok(())
+    }
 
     #[test]
     fn campaign_writes_only_selected_content_and_preserves_review_history() -> Result<()> {
