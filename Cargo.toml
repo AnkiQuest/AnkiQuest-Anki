@@ -33,7 +33,8 @@ rev = "2c7c081b148f8c1053df33768bc99f05311cb9a0"
 
 [workspace.dependencies.fsrs]
 git = "https://github.com/open-spaced-repetition/fsrs-rs.git"
-rev = "e289a7a17085c8ca4c5a36b58a0c68e6d9784f88"
+# Cargo.lock holds the commit; Dependabot moves it.
+branch = "main"
 
 [workspace.dependencies]
 # local
