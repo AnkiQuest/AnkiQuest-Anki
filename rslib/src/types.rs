@@ -46,10 +46,8 @@ macro_rules! define_newtype {
         }
 
         impl rusqlite::ToSql for $name {
-            fn to_sql(&self) -> ::rusqlite::Result<rusqlite::types::ToSqlOutput<'_>> {
-                Ok(rusqlite::types::ToSqlOutput::Owned(
-                    rusqlite::types::Value::Integer(self.0 as i64),
-                ))
+            fn to_sql(&self, assign: rusqlite::types::Assign) -> ::rusqlite::Result<()> {
+                rusqlite::ToSql::to_sql(&self.0, assign)
             }
         }
 
