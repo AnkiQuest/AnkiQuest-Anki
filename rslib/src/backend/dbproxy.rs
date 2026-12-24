@@ -6,10 +6,10 @@ use anki_proto::ankidroid::DbResponse;
 use anki_proto::ankidroid::DbResult as ProtoDbResult;
 use anki_proto::ankidroid::SqlValue as pb_SqlValue;
 use rusqlite::params_from_iter;
+use rusqlite::types::Assign;
 use rusqlite::types::FromSql;
 use rusqlite::types::FromSqlError;
 use rusqlite::types::ToSql;
-use rusqlite::types::ToSqlOutput;
 use rusqlite::types::ValueRef;
 use rusqlite::OptionalExtension;
 use serde::Deserialize;
@@ -55,7 +55,7 @@ pub(crate) enum SqlValue {
 }
 
 impl ToSql for SqlValue {
-    fn to_sql(&self) -> std::result::Result<ToSqlOutput<'_>, rusqlite::Error> {
+    fn to_sql(&self, assign: Assign) -> std::result::Result<(), rusqlite::Error> {
         let val = match self {
             SqlValue::Null => ValueRef::Null,
             SqlValue::String(v) => ValueRef::Text(v.as_bytes()),
@@ -63,7 +63,7 @@ impl ToSql for SqlValue {
             SqlValue::Double(v) => ValueRef::Real(*v),
             SqlValue::Blob(v) => ValueRef::Blob(v),
         };
-        Ok(ToSqlOutput::Borrowed(val))
+        val.to_sql(assign)
     }
 }
 

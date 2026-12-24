@@ -3,6 +3,8 @@
 
 use std::collections::HashMap;
 use std::mem::size_of;
+use std::ops::ControlFlow::Break;
+use std::ops::ControlFlow::Continue;
 use std::sync::atomic::AtomicI32;
 use std::sync::atomic::Ordering;
 use std::sync::LazyLock;
@@ -13,9 +15,6 @@ use anki_proto::ankidroid::DbResponse;
 use anki_proto::ankidroid::DbResult;
 use anki_proto::ankidroid::Row;
 use anki_proto::ankidroid::SqlValue;
-use itertools::FoldWhile;
-use itertools::FoldWhile::Continue;
-use itertools::FoldWhile::Done;
 use itertools::Itertools;
 use rusqlite::ToSql;
 use serde::Deserialize;
@@ -83,29 +82,31 @@ impl Sizable for DbResult {
 }
 
 pub(crate) fn select_next_slice<'a>(rows: impl Iterator<Item = &'a Row>) -> Vec<Row> {
-    select_slice_of_size(rows, get_max_page_size())
-        .into_inner()
-        .1
+    select_slice_of_size(rows, get_max_page_size()).1
 }
 
 fn select_slice_of_size<'a>(
     mut rows: impl Iterator<Item = &'a Row>,
     max_size: usize,
-) -> FoldWhile<(usize, Vec<Row>)> {
+) -> (usize, Vec<Row>) {
     let init: Vec<Row> = Vec::new();
-    rows.fold_while((0, init), |mut acc, x| {
+    let slice = rows.try_fold((0, init), |mut acc, x| {
         let new_size = acc.0 + x.estimate_size();
         // If the accumulator is 0, but we're over the size: return a single result so
         // we don't loop forever. Theoretically, this shouldn't happen as data
         // should be reasonably sized
         if new_size > max_size && acc.0 > 0 {
-            Done(acc)
+            Break(acc)
         } else {
             // PERF: should be faster to return (size, numElements) then bulk copy/slice
             acc.1.push(x.to_owned());
             Continue((new_size, acc.1))
         }
-    })
+    });
+
+    match slice {
+        Continue(acc) | Break(acc) => acc,
+    }
 }
 
 type SequenceNumber = i32;
@@ -326,7 +327,7 @@ mod tests {
         };
         let limit = 74 + 1; // two rows are 74
 
-        let result = select_slice_of_size(result.rows.iter(), limit).into_inner();
+        let result = select_slice_of_size(result.rows.iter(), limit);
 
         assert_eq!(
             2,
@@ -345,7 +346,7 @@ mod tests {
         let result = DbResult { rows: vec![row] };
         let limit = 1;
 
-        let result = select_slice_of_size(result.rows.iter(), limit).into_inner();
+        let result = select_slice_of_size(result.rows.iter(), limit);
 
         assert_eq!(
             1,

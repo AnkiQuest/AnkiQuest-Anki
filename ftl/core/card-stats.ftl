@@ -15,6 +15,9 @@ card-stats-preset = Preset
 card-stats-note-id = Note ID
 card-stats-card-id = Card ID
 card-stats-review-log-rating = Rating
+# Estimated chance of remembering immediately before each answer.
+card-stats-review-log-fsrs-recall = FSRS recall
+card-stats-review-log-rwkv-recall = RWKV recall
 card-stats-review-log-type = Type
 card-stats-review-log-date = Date
 card-stats-review-log-time-taken = Time

@@ -10,7 +10,7 @@ use crate::tests::open_fs_test_collection;
 use crate::tests::CardAdder;
 
 /// The background build is process-wide. These tests take turns.
-static SERIAL: Mutex<()> = Mutex::new(());
+pub(super) static SERIAL: Mutex<()> = Mutex::new(());
 
 /// A registered model that is never loaded (no model file in CI).
 fn register_model(col: &Collection) {

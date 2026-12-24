@@ -2,11 +2,11 @@
 // License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
 
 import { FsrsMemoryState } from "@generated/anki/cards_pb";
-import { CardStatsResponse } from "@generated/anki/stats_pb";
+import { CardStatsResponse, CardStatsResponse_StatsRevlogEntry as Review } from "@generated/anki/stats_pb";
 import * as tr2 from "@generated/ftl";
 import { expect, test } from "vitest";
 
-import { rowsFromStats } from "./lib";
+import { recallColumns, rowsFromStats } from "./lib";
 
 function baseStats(overrides?: Partial<CardStatsResponse>): CardStatsResponse {
     return new CardStatsResponse({
@@ -61,4 +61,23 @@ test("with memoryState and fsrs enabled, shows FSRS rows and hides ease", () => 
         value: "70%",
     });
     expect(rows.find((row) => row.label === tr2.cardStatsEase())).toBeUndefined();
+});
+
+test("recall columns preserve row alignment and leave missing predictions blank", () => {
+    const reviews = [
+        new Review({ fsrsRecall: 0, rwkvRecall: 0.75 }),
+        new Review(),
+        new Review({ fsrsRecall: 1 }),
+    ];
+    expect(recallColumns(reviews)).toEqual([
+        { label: tr2.cardStatsReviewLogFsrsRecall(), values: ["0%", "", "100%"] },
+        { label: tr2.cardStatsReviewLogRwkvRecall(), values: ["75%", "", ""] },
+    ]);
+});
+
+test("older histories and missing models add no empty columns", () => {
+    expect(recallColumns([new Review()])).toEqual([]);
+    expect(recallColumns([new Review({ rwkvRecall: 0.25 })])).toEqual([
+        { label: tr2.cardStatsReviewLogRwkvRecall(), values: ["25%"] },
+    ]);
 });
