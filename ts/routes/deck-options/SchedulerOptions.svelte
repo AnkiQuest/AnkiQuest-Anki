@@ -28,6 +28,7 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
 
     const config = state.currentConfig;
     const defaults = state.defaults;
+    const limits = state.deckLimits;
     const dueDateChoices: Choice<DueDateScheduler>[] = [
         { value: "fsrs-6", label: "FSRS-6" },
         { value: "fsrs-7", label: "FSRS-7" },
@@ -46,6 +47,12 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
     function selectDueDates(choice: DueDateScheduler): void {
         config.update((current) => withDueDateScheduler(current, choice));
         onSelect();
+    }
+
+    // An older backend leaves this unset; keep it unset until it changes.
+    let respectSubdeckMinimums = $limits.rwkvRespectSubdeckMinimums ?? false;
+    $: if (respectSubdeckMinimums !== ($limits.rwkvRespectSubdeckMinimums ?? false)) {
+        $limits.rwkvRespectSubdeckMinimums = respectSubdeckMinimums;
     }
 </script>
 
@@ -95,6 +102,23 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
                 </SwitchRow>
             </Item>
         {/if}
+        <Item>
+            <SwitchRow bind:value={respectSubdeckMinimums} defaultValue={false}>
+                <SettingTitle on:click={() => openHelp("subdeckMinimums")}>
+                    {tr.deckConfigRwkvReviewRespectSubdeckMinimums()}
+                </SettingTitle>
+            </SwitchRow>
+        </Item>
+        <Item>
+            <SwitchRow
+                bind:value={$limits.rwkvApplyRespectSubdeckMinimumsToChildren}
+                defaultValue={false}
+            >
+                <SettingTitle on:click={() => openHelp("subdeckMinimums")}>
+                    {tr.deckConfigRwkvApplyRespectSubdeckMinimumsToChildren()}
+                </SettingTitle>
+            </SwitchRow>
+        </Item>
     {/if}
 </div>
 

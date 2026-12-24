@@ -67,6 +67,10 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
             title: tr.deckConfigRwkvNewCardsBeforeMinimumReviews(),
             help: tr.deckConfigRwkvNewCardsBeforeMinimumReviewsTooltip(),
         },
+        subdeckMinimums: {
+            title: tr.deckConfigRwkvReviewRespectSubdeckMinimums(),
+            help: tr.deckConfigRwkvReviewRespectSubdeckMinimumsTooltip(),
+        },
         desiredRetention: {
             title: tr.deckConfigDesiredRetention(),
             help:
