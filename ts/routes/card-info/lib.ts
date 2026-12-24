@@ -1,7 +1,7 @@
 // Copyright: Anki Software, LLC and contributors
 // License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
 
-import type { CardStatsResponse } from "@generated/anki/stats_pb";
+import type { CardStatsResponse, CardStatsResponse_StatsRevlogEntry as Review } from "@generated/anki/stats_pb";
 import * as tr2 from "@generated/ftl";
 import { DAY, timeSpan, TimespanUnit, Timestamp } from "@tslib/time";
 
@@ -131,4 +131,28 @@ export function rowsFromStats(stats: CardStatsResponse): StatsRow[] {
     }
 
     return statsRows;
+}
+
+interface RecallColumn {
+    label: string;
+    values: string[];
+}
+
+export function recallColumns(entries: Review[]): RecallColumn[] {
+    const models = [
+        { label: tr2.cardStatsReviewLogFsrsRecall(), key: "fsrsRecall" },
+        { label: tr2.cardStatsReviewLogRwkvRecall(), key: "rwkvRecall" },
+    ] as const;
+
+    const columns: RecallColumn[] = [];
+    for (const { label, key } of models) {
+        const values = entries.map((entry) => {
+            const value = entry[key];
+            return value !== undefined && value >= 0 && value <= 1 ? `${(value * 100).toFixed(0)}%` : "";
+        });
+        if (values.some(Boolean)) {
+            columns.push({ label, values });
+        }
+    }
+    return columns;
 }

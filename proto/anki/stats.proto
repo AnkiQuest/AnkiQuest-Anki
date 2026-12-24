@@ -111,6 +111,9 @@ message CardStatsResponse {
     optional cards.FsrsMemoryState memory_state = 7;
     // seconds
     uint64 last_interval = 8;
+    // Predictions saved with this answer, when available on this device.
+    optional float fsrs_recall = 9;
+    optional float rwkv_recall = 10;
   }
   repeated StatsRevlogEntry revlog = 1;
   int64 card_id = 2;
