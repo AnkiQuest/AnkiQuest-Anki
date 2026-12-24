@@ -242,6 +242,23 @@ deck-config-new-gather-priority-descending-retrievability = Descending retrievab
 deck-config-new-gather-priority-random-notes = Random notes
 # Gather new cards randomly.
 deck-config-new-gather-priority-random-cards = Random cards
+deck-config-new-gather-priority-note-field-ascending = Note field, ascending
+deck-config-new-gather-priority-note-field-descending = Note field, descending
+deck-config-new-gather-field = Note field to gather by
+deck-config-new-gather-field-tooltip =
+    Enter a note field name, or leave it empty to use each note type's sort field.
+deck-config-new-gather-field-placeholder = Use note type's sort field
+deck-config-include-suspended-cards = Include manually suspended cards
+deck-config-include-suspended-cards-tooltip =
+    Manually suspended cards can be offered for study. Answering one returns it
+    to its scheduled queue (unsuspends it). Cards with the leech tag stay suspended.
+deck-config-include-suspended-cards-notice = Answering a manually suspended card unsuspends it.
+deck-config-suspended-card-order = Suspended card order
+deck-config-suspended-card-order-tooltip =
+    Choose how eligible suspended cards are gathered relative to new cards.
+deck-config-suspended-card-order-mixed = Mix with new cards
+deck-config-suspended-card-order-before-new = Suspended cards first
+deck-config-suspended-card-order-after-new = New cards first
 # Sort the cards first by their type, in ascending order (alphabetically), then randomized within each type.
 deck-config-sort-order-card-template-then-random = Card type, then random
 # Sort the notes first randomly, then the cards by their type, in ascending order (alphabetically), within each note.
@@ -450,6 +467,10 @@ deck-config-rwkv-review-minimum-reviews-per-day-tooltip =
     lowest-retrievability review cards from this deck and its subdecks until the
     target is met. Reviews already completed today count toward the target. The
     normal maximum review limits and same-day repeat safeguards still apply.
+deck-config-rwkv-new-cards-before-minimum-reviews = New cards before extra reviews
+deck-config-rwkv-new-cards-before-minimum-reviews-tooltip =
+    Allow new cards to be shown before reviews pulled forward solely to reach
+    the minimum reviews per day. Reviews already due and normal limits still apply.
 deck-config-rwkv-review-respect-subdeck-minimums = Also honor subdeck minimums
 deck-config-rwkv-apply-respect-subdeck-minimums-to-children = Apply this setting to all subdecks on save
 deck-config-rwkv-review-respect-subdeck-minimums-tooltip =

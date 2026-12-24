@@ -14,10 +14,11 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
     import HelpModal from "#lib/components/HelpModal.svelte";
     import Item from "#lib/components/Item.svelte";
     import SettingTitle from "#lib/components/SettingTitle.svelte";
+    import SwitchRow from "#lib/components/SwitchRow.svelte";
     import TitledContainer from "#lib/components/TitledContainer.svelte";
     import { type HelpItem, HelpItemScheduler } from "#lib/components/types.js";
 
-    import { newInsertOrderChoices } from "./choices";
+    import { newInsertOrderChoices, suspendedCardOrderChoices } from "./choices";
     import type { DeckOptionsState } from "./lib";
     import SpinBoxRow from "./SpinBoxRow.svelte";
     import StepsInputRow from "./StepsInputRow.svelte";
@@ -78,6 +79,14 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
             title: tr.deckConfigNewInsertionOrder(),
             help: tr.deckConfigNewInsertionOrderTooltip(),
             url: HelpPage.DeckOptions.insertionOrder,
+        },
+        includeSuspended: {
+            title: tr.deckConfigIncludeSuspendedCards(),
+            help: tr.deckConfigIncludeSuspendedCardsTooltip(),
+        },
+        suspendedOrder: {
+            title: tr.deckConfigSuspendedCardOrder(),
+            help: tr.deckConfigSuspendedCardOrderTooltip(),
         },
     };
     const helpSections: HelpItem[] = Object.values(settings);
@@ -183,5 +192,46 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
         <Item>
             <Warning warning={insertionOrderRandom} />
         </Item>
+
+        <Item>
+            <SwitchRow
+                bind:value={$config.includeSuspendedCardsInLearnablePool}
+                defaultValue={defaults.includeSuspendedCardsInLearnablePool}
+            >
+                <SettingTitle
+                    on:click={() =>
+                        openHelpModal(
+                            Object.keys(settings).indexOf("includeSuspended"),
+                        )}
+                >
+                    {settings.includeSuspended.title}
+                </SettingTitle>
+            </SwitchRow>
+        </Item>
+
+        {#if $config.includeSuspendedCardsInLearnablePool}
+            <Item>
+                <Warning
+                    warning={tr.deckConfigIncludeSuspendedCardsNotice()}
+                    className="alert-info"
+                />
+            </Item>
+            <Item>
+                <EnumSelectorRow
+                    bind:value={$config.suspendedCardOrder}
+                    defaultValue={defaults.suspendedCardOrder}
+                    choices={suspendedCardOrderChoices()}
+                >
+                    <SettingTitle
+                        on:click={() =>
+                            openHelpModal(
+                                Object.keys(settings).indexOf("suspendedOrder"),
+                            )}
+                    >
+                        {settings.suspendedOrder.title}
+                    </SettingTitle>
+                </EnumSelectorRow>
+            </Item>
+        {/if}
     </DynamicallySlottable>
 </TitledContainer>
