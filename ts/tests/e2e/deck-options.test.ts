@@ -130,3 +130,42 @@ test("saving a preset from an older deck preserves the suspended card order on r
     await expect(include).toBeChecked();
     await expect(page.getByRole("combobox").filter({ hasText: "Suspended cards first" })).toBeVisible();
 });
+
+test("the subdeck minimum choice is saved on the deck, not its preset", async ({ page }) => {
+    const save = "**/_anki/updateDeckConfigs";
+    // Keep the shared test collection unchanged.
+    await page.route(save, (route) => route.fulfill({ body: "" }));
+    await page.route("**/_anki/getDeckConfigsForUpdate", async (route) => {
+        const response = await route.fetch();
+        const data = DeckConfigsForUpdate.fromBinary(await response.body());
+        const preset = data.allConfig.find((entry) => entry.config?.id === data.currentDeck!.configId)!;
+        preset.config!.config!.rwkvReviewInstantOrderEnabled = true;
+        await route.fulfill({ response, body: Buffer.from(data.toBinary()) });
+    });
+    await page.goto("/deck-options/1");
+
+    const respect = page.getByRole("checkbox", { name: "Also honor subdeck minimums" });
+    const applyToChildren = page.getByRole("checkbox", { name: "Apply this setting to all subdecks on save" });
+    await expect(respect).not.toBeChecked();
+    await expect(applyToChildren).not.toBeChecked();
+
+    const saveLimits = async () => {
+        const response = page.waitForResponse(save);
+        await page.getByText("Save", { exact: true }).click();
+        return UpdateDeckConfigsRequest.fromBinary((await response).request().postDataBuffer()!).limits;
+    };
+
+    await respect.check();
+    expect(await saveLimits()).toMatchObject({
+        rwkvRespectSubdeckMinimums: true,
+        rwkvApplyRespectSubdeckMinimumsToChildren: false,
+    });
+
+    await page.reload();
+    await respect.check();
+    await applyToChildren.check();
+    expect(await saveLimits()).toMatchObject({
+        rwkvRespectSubdeckMinimums: true,
+        rwkvApplyRespectSubdeckMinimumsToChildren: true,
+    });
+});
