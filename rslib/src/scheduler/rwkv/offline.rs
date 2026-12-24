@@ -2761,6 +2761,106 @@ mod test {
         Ok(())
     }
 
+    fn enable_instant_after_answer(col: &mut Collection) -> Result<Vec<CardId>> {
+        col.update_default_deck_config(|config| {
+            config.review_order = ReviewCardOrder::Added as i32;
+            config.reviews_per_day = 20;
+        });
+        // Undo pins the answered card. Two others let us check the order behind it.
+        let cards: Vec<_> = (0..3).map(|_| CardAdder::new().add(col)[0].id).collect();
+        col.set_due_date(&cards, "0", None)?;
+        // Give undo a distinct timestamp even when setup and answer take one
+        // millisecond.
+        col.storage.db.execute_batch("update col set mod = 0")?;
+        assert_eq!(answer_next(col)?, cards[0]);
+
+        // Keep the answer as the next undo step.
+        let mut preset = col.storage.get_deck_config(DeckConfigId(1))?.unwrap();
+        preset.inner.rwkv_review_enabled = true;
+        preset.inner.rwkv_review_instant_order_enabled = true;
+        preset.inner.rwkv_review_min_intervening_reviews = 2;
+        col.storage.update_deck_conf(&preset)?;
+        col.clear_study_queues();
+        Ok(cards)
+    }
+
+    fn assert_standard_order(col: &mut Collection, cards: &[CardId]) -> Result<()> {
+        let queue = col.get_queued_cards(cards.len(), false, true)?;
+        assert!(queue.rwkv_review_potential.is_none());
+        let ids: Vec<_> = queue.cards.iter().map(|queued| queued.card.id).collect();
+        assert_eq!(ids, cards);
+        Ok(())
+    }
+
+    #[test]
+    fn undo_after_enabling_instant_requires_a_full_replay() -> Result<()> {
+        let mut col = Collection::new();
+        let cards = enable_instant_after_answer(&mut col)?;
+        let history = col.rwkv_historical_review_inputs(Default::default())?;
+        let identity = history.metadata.unwrap().identity.unwrap();
+        assert_eq!(identity.review_count, 1);
+
+        col.undo()?;
+        col.clear_study_queues();
+        let modified = col.storage.get_collection_timestamps()?.collection_change;
+        let stamp = col.rwkv_offline_replay_stamp()?;
+        let plan = col
+            .rwkv_offline_history_plan(Some(&identity), modified, stamp)?
+            .unwrap();
+        assert!(plan.reset);
+        assert_eq!(plan.identity.review_count, 0);
+        assert_standard_order(&mut col, &cards)
+    }
+
+    #[test]
+    #[cfg_attr(
+        not(rwkv_models),
+        ignore = "needs RWKV model files in qt/aqt/rwkv_inference"
+    )]
+    fn undo_after_enabling_instant_clears_scores_until_replay_finishes() -> Result<()> {
+        let _serial = unload_tests::SERIAL
+            .lock()
+            .unwrap_or_else(|err| err.into_inner());
+        let (mut col, _dir) = open_fs_test_collection("rwkv-undo-instant");
+        let cards = enable_instant_after_answer(&mut col)?;
+        let day = col.timing_today()?.days_elapsed;
+        let mut runtime = RwkvOfflineRuntime::load(test_model())?;
+        col.rwkv_offline_sync_history(&mut runtime)?;
+        runtime.finish_saving();
+        col.state.rwkv_offline = Some(Box::new(runtime));
+        col.rwkv_offline_before_queue_build(DeckId(1));
+        let before = col.rwkv_review_queue_scores(DeckId(1), day).unwrap();
+        assert_eq!(before[&cards[0]].intervening_reviews, Some(0));
+
+        col.undo()?;
+        col.clear_study_queues();
+        assert_standard_order(&mut col, &cards)?;
+        assert!(col.rwkv_review_queue_scores(DeckId(1), day).is_none());
+        assert!(col.state.rwkv_offline.is_none());
+
+        // The worker can finish immediately. Only the ready poll installs its result.
+        let build = col.state.rwkv_offline_build.as_ref().unwrap();
+        let started = Instant::now();
+        while !build.handle.is_finished() {
+            assert!(started.elapsed().as_secs() < 120, "replay timed out");
+            std::thread::yield_now();
+        }
+        let status = col.rwkv_offline_instant_pass_step(RwkvOfflineInstantPassStepRequest {
+            status_only: true,
+            ..Default::default()
+        })?;
+        assert!(status.available);
+        assert_eq!(status.reviews_absorbed, 0);
+        let queue = col.get_queued_cards(cards.len(), false, true)?;
+        assert!(queue.rwkv_review_potential.is_some());
+        let fresh = col.rwkv_review_queue_scores(DeckId(1), day).unwrap();
+        for id in cards {
+            assert_eq!(fresh[&id].intervening_reviews, None);
+            assert!((0.0..=1.0).contains(&fresh[&id].retrievability));
+        }
+        Ok(())
+    }
+
     #[test]
     fn subdeck_queues_share_their_instant_parent_scores() -> Result<()> {
         let mut col = Collection::new();
