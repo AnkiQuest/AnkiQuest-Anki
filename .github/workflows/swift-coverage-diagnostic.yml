@@ -1,0 +1,60 @@
+name: Swift coverage check (diagnostic only)
+
+on:
+  pull_request:
+    branches: [master]
+    paths: ['.github/workflows/swift-coverage-diagnostic.yml']
+
+permissions:
+  contents: read
+
+jobs:
+  swift-coverage:
+    if: github.head_ref == 'diagnostic/swift-coverage' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4
+        with:
+          languages: swift
+          build-mode: manual
+          dependency-caching: false
+          trap-caching: false
+      - name: Build every Swift source with the project's universal helper
+        run: |
+          python3 qt/mac/helper_build.py
+          lipo qt/mac/anki_mac_helper/libankihelper.dylib -verify_arch arm64 x86_64
+      - name: Analyze locally without publishing results or databases
+        id: scan
+        uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4
+        with:
+          upload: never
+          upload-database: false
+          wait-for-processing: false
+      - name: Check that the database includes every tracked Swift source
+        env:
+          DATABASES: ${{ steps.scan.outputs.db-locations }}
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          import subprocess
+          import zipfile
+          from pathlib import Path
+
+          database = Path(json.loads(os.environ["DATABASES"])["swift"])
+          sources = subprocess.check_output(["git", "ls-files", "-z", "*.swift"]).decode()
+          expected = set(sources.split("\0")) - {""}
+          if not expected:
+              raise SystemExit("No tracked Swift sources")
+          with zipfile.ZipFile(database / "src.zip") as archive:
+              names = archive.namelist()
+              for source in sorted(expected):
+                  matches = [name for name in names if name == source or name.endswith("/" + source)]
+                  if not any(archive.read(name) == Path(source).read_bytes() for name in matches):
+                      raise SystemExit(f"Missing or different source in Swift database: {source}")
+                  print(f"Verified {source}")
+          PY
